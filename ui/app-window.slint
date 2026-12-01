@@ -85,10 +85,19 @@ export component AppWindow inherits Window {
     in-out property <bool> proc-descending: true;
     in-out property <int> proc-quick: 0;
     in-out property <bool> proc-own: false;
+    in-out property <bool> proc-hide-kernel: true;
+    in property <string> proc-selected-label;
+    in property <int> proc-selected-nice: 99;
+    in-out property <string> proc-action-status;
+    in-out property <bool> proc-action-error: false;
+    callback proc-terminate(string);
+    callback proc-kill(string);
+    callback proc-set-nice(string, int);
     changed proc-selected => { if !root.cc-updating { root.cc-options-changed(); } }
     changed proc-descending => { if !root.cc-updating { root.cc-options-changed(); } }
     changed proc-quick => { if !root.cc-updating { root.cc-options-changed(); } }
     changed proc-own => { if !root.cc-updating { root.cc-options-changed(); } }
+    changed proc-hide-kernel => { if !root.cc-updating { root.cc-options-changed(); } }
     in property <bool> cc-processes-available;
     in property <string> cc-detail-title;
     in property <string> cc-detail-note;
@@ -164,6 +173,45 @@ export component AppWindow inherits Window {
     in property <string> gpu-area-commands: "";
     in property <bool> gpu-has-history: false;
     in property <string> gpu-chart-empty-text: "";
+
+    // Platform capability flags (driven by PlatformCapabilities::current())
+    in property <bool> cap-can-tune-gpu: !root.android-platform;
+    in property <bool> cap-can-kill-processes: !root.android-platform;
+    in property <bool> cap-has-per-process-cpu: !root.android-platform;
+    in property <bool> cap-has-mangohud: !root.android-platform;
+    in property <bool> gpu-tuning-daemon-connected: false;
+    in property <float> gpu-tuning-power-min: 50;
+    in property <float> gpu-tuning-power-max: 350;
+    in-out property <float> gpu-tuning-power-w: 200;
+    in-out property <int> gpu-tuning-core-offset-mhz: 0;
+    in-out property <int> gpu-tuning-mem-offset-mhz: 0;
+    in-out property <int> gpu-tuning-voltage-offset-mv: 0;
+    in-out property <bool> gpu-tuning-fan-enabled: false;
+    in-out property <int> gpu-tuning-fan-p1-pwm: 30;
+    in-out property <int> gpu-tuning-fan-p2-pwm: 50;
+    in-out property <int> gpu-tuning-fan-p3-pwm: 75;
+    in-out property <int> gpu-tuning-fan-p4-pwm: 100;
+    in-out property <string> gpu-tuning-status: "";
+    in-out property <bool> gpu-tuning-error: false;
+    callback gpu-tuning-connect();
+    callback gpu-tuning-apply();
+    callback gpu-tuning-reset();
+    callback gpu-tuning-save();
+    callback gpu-tuning-auto-uv();
+    callback gpu-tuning-auto-oc();
+
+    // Disk & RAM Benchmarks (Diagnostics Tab)
+    in property <bool> cap-can-benchmark: !root.android-platform;
+    in property <[string]> bench-mounts;
+    in-out property <int> bench-mount-index: 0;
+    in-out property <int> bench-size-index: 1;
+    in-out property <bool> bench-running: false;
+    in-out property <float> bench-progress: 0;
+    in-out property <string> bench-status: "";
+    in property <[ControlRow]> bench-results;
+    callback run-disk-benchmark(int, int);
+    callback run-ram-benchmark(int);
+    callback cancel-benchmark();
 
     // CPU page properties
     in property <string> cpu-model: "-";
@@ -441,6 +489,7 @@ export component AppWindow inherits Window {
 
                 if root.current-page == 0 : ControlCenter {
                     android-platform: root.android-platform;
+                    has-mangohud: root.cap-has-mangohud;
                     left-inset: root.android-platform ? root.safe-area-insets.left : 0px; right-inset: root.android-platform ? root.safe-area-insets.right : 0px;
                     width: 100%; height: 100%;
                     summaries: root.cc-summaries; performance: root.cc-performance; network: root.cc-network;
@@ -459,8 +508,19 @@ export component AppWindow inherits Window {
                     title: root.cc-detail-title; note: root.cc-detail-note; rows: root.cc-detail-rows;
                     battery: root.current-page == 8;
                     show-history: root.current-page == 7 || root.current-page == 8;
+                    show-benchmarks: root.current-page == 13 && root.cap-can-benchmark;
                     android-settings: root.android-platform && root.current-page == 13;
+                    bench-mounts: root.bench-mounts;
+                    bench-mount-index <=> root.bench-mount-index;
+                    bench-size-index <=> root.bench-size-index;
+                    bench-running: root.bench-running;
+                    bench-progress: root.bench-progress;
+                    bench-status: root.bench-status;
+                    bench-results: root.bench-results;
                     open-app-settings => { root.cc-app-settings(); }
+                    run-disk-benchmark(mount-idx, size-idx) => { root.run-disk-benchmark(mount-idx, size-idx); }
+                    run-ram-benchmark(size-idx) => { root.run-ram-benchmark(size-idx); }
+                    cancel-benchmark => { root.cancel-benchmark(); }
                     history-source <=> root.cc-chart-source; history-range <=> root.cc-chart-range;
                     history-line: root.cc-history-line; history-area: root.cc-history-area; history-data: root.cc-history-data;
                     history-current: root.cc-history-current; history-max: root.cc-history-max; history-min: root.cc-history-min;
@@ -484,11 +544,17 @@ export component AppWindow inherits Window {
                 }
                 if root.current-page == 10 : ProcessesPage {
                     android-platform: root.android-platform;
+                    can-kill-processes: root.cap-can-kill-processes;
                     left-inset: root.android-platform ? root.safe-area-insets.left : 0px; right-inset: root.android-platform ? root.safe-area-insets.right : 0px;
                     width: 100%; height: 100%; rows: root.proc-rows; available: root.cc-processes-available;
                     summaries: root.proc-summaries; details: root.proc-detail-rows; detail-note: root.proc-detail-note; count-note: root.proc-count-note;
-                    selected <=> root.proc-selected; selected-index: root.proc-selected-index; descending <=> root.proc-descending; quick <=> root.proc-quick; own <=> root.proc-own;
+                    selected <=> root.proc-selected; selected-index: root.proc-selected-index; selected-label: root.proc-selected-label; selected-nice: root.proc-selected-nice;
+                    descending <=> root.proc-descending; quick <=> root.proc-quick; own <=> root.proc-own; hide-kernel <=> root.proc-hide-kernel;
+                    action-status <=> root.proc-action-status; action-error: root.proc-action-error;
                     filter <=> root.cc-filter; sort <=> root.cc-sort;
+                    terminate-process(key) => { root.proc-terminate(key); }
+                    kill-process(key) => { root.proc-kill(key); }
+                    set-process-nice(key, nice) => { root.proc-set-nice(key, nice); }
                 }
                 if root.current-page == 12 : MorePage {
                     left-inset: root.android-platform ? root.safe-area-insets.left : 0px; right-inset: root.android-platform ? root.safe-area-insets.right : 0px;
@@ -532,6 +598,7 @@ export component AppWindow inherits Window {
                     height: 100%;
                     compact: self.width < 1050px;
                     narrow: self.width < 560px;
+                    can-tune-gpu: root.cap-can-tune-gpu;
                     left-inset: root.compact-mode ? root.safe-area-insets.left : 0px;
                     right-inset: root.compact-mode ? root.safe-area-insets.right : 0px;
                     gpus: root.gpus;
@@ -543,7 +610,27 @@ export component AppWindow inherits Window {
                     has-history: root.gpu-has-history;
                     chart-empty-text: root.gpu-chart-empty-text;
                     notice-text: root.gpu-notice-text;
+                    tuning-daemon-connected: root.gpu-tuning-daemon-connected;
+                    tuning-power-min: root.gpu-tuning-power-min;
+                    tuning-power-max: root.gpu-tuning-power-max;
+                    tuning-power-w <=> root.gpu-tuning-power-w;
+                    tuning-core-offset-mhz <=> root.gpu-tuning-core-offset-mhz;
+                    tuning-mem-offset-mhz <=> root.gpu-tuning-mem-offset-mhz;
+                    tuning-voltage-offset-mv <=> root.gpu-tuning-voltage-offset-mv;
+                    tuning-fan-enabled <=> root.gpu-tuning-fan-enabled;
+                    tuning-fan-p1-pwm <=> root.gpu-tuning-fan-p1-pwm;
+                    tuning-fan-p2-pwm <=> root.gpu-tuning-fan-p2-pwm;
+                    tuning-fan-p3-pwm <=> root.gpu-tuning-fan-p3-pwm;
+                    tuning-fan-p4-pwm <=> root.gpu-tuning-fan-p4-pwm;
+                    tuning-status: root.gpu-tuning-status;
+                    tuning-error: root.gpu-tuning-error;
                     select-gpu(idx) => { root.select-gpu(idx); }
+                    tuning-connect => { root.gpu-tuning-connect(); }
+                    tuning-apply => { root.gpu-tuning-apply(); }
+                    tuning-reset => { root.gpu-tuning-reset(); }
+                    tuning-save => { root.gpu-tuning-save(); }
+                    tuning-auto-uv => { root.gpu-tuning-auto-uv(); }
+                    tuning-auto-oc => { root.gpu-tuning-auto-oc(); }
                 }
 
                 if root.current-page == 3 : MemoryPage {

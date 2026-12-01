@@ -3,7 +3,7 @@ use crate::{
     app::{AppWindow, ControlRow, ControlSummary, I18n, ProcessItem},
     localization::{LocaleCode, Localizer},
     models::telemetry::{CpuUtilizationScope, TelemetrySnapshot},
-    monitoring::processes::{Process, ProcessKey},
+    monitoring::processes::{is_kernel_thread, Process, ProcessActionError, ProcessKey},
 };
 use slint::ComponentHandle;
 
@@ -21,6 +21,12 @@ pub fn localize(window: &AppWindow, loc: &Localizer) {
     i.set_proc_high_cpu(loc.tr("proc_high_cpu").into());
     i.set_proc_high_ram(loc.tr("proc_high_ram").into());
     i.set_proc_own(loc.tr("proc_own").into());
+    i.set_proc_hide_kernel(loc.tr("proc_hide_kernel").into());
+    i.set_proc_terminate(loc.tr("proc_terminate").into());
+    i.set_proc_kill(loc.tr("proc_kill").into());
+    i.set_proc_kill_confirm(loc.tr("proc_kill_confirm").into());
+    i.set_proc_cancel(loc.tr("proc_cancel").into());
+    i.set_proc_nice(loc.tr("proc_nice").into());
     i.set_proc_sort_name(loc.tr("proc_sort_name").into());
     i.set_proc_ascending(loc.tr("proc_ascending").into());
     i.set_proc_descending(loc.tr("proc_descending").into());
@@ -56,6 +62,7 @@ pub struct Filter {
     pub descending: bool,
     pub quick: i32,
     pub own_uid: Option<u32>,
+    pub hide_kernel_threads: bool,
 }
 impl Default for Filter {
     fn default() -> Self {
@@ -65,11 +72,12 @@ impl Default for Filter {
             descending: true,
             quick: 0,
             own_uid: None,
+            hide_kernel_threads: true,
         }
     }
 }
-/// Unknown CPU samples sort last in either direction; equal values use PID/start
-/// as a deterministic tiebreaker, so refreshes do not randomly shuffle ties.
+/// Unknown CPU samples sort last in either direction; equal values use RAM
+/// descending (for CPU sort) then PID/start as deterministic tiebreakers.
 pub fn filtered<'a>(processes: &'a [Process], f: &Filter) -> Vec<&'a Process> {
     let query = f.query.trim().to_lowercase();
     let mut rows: Vec<_> = processes
@@ -79,6 +87,7 @@ pub fn filtered<'a>(processes: &'a [Process], f: &Filter) -> Vec<&'a Process> {
                 || p.name.to_lowercase().contains(&query)
                 || p.pid.to_string().contains(&query))
                 && f.own_uid.is_none_or(|uid| p.uid == Some(uid))
+                && (!f.hide_kernel_threads || !is_kernel_thread(p))
                 && match f.quick {
                     1 => p.cpu_percent.is_some_and(|v| v >= 10.),
                     2 => p.memory >= 256 * 1024 * 1024,
@@ -111,13 +120,20 @@ pub fn filtered<'a>(processes: &'a [Process], f: &Filter) -> Vec<&'a Process> {
                 (None, None) => std::cmp::Ordering::Equal,
             },
         };
-        (if f.descending {
+        let primary = if f.descending {
             ordering.reverse()
         } else {
             ordering
-        })
-        .then(a.pid.cmp(&b.pid))
-        .then(a.start_ticks.cmp(&b.start_ticks))
+        };
+        let secondary = if f.sort == 0 {
+            b.memory.cmp(&a.memory)
+        } else {
+            std::cmp::Ordering::Equal
+        };
+        primary
+            .then(secondary)
+            .then(a.pid.cmp(&b.pid))
+            .then(a.start_ticks.cmp(&b.start_ticks))
     });
     rows
 }
@@ -141,8 +157,18 @@ fn optional<T: ToString>(value: Option<T>, loc: &Localizer) -> String {
         .map(|v| v.to_string())
         .unwrap_or_else(|| loc.tr("status_unavailable").into())
 }
-fn cpu(p: &Process, loc: &Localizer) -> String {
-    optional(p.cpu_percent.map(|v| format!("{v:.1}%")), loc)
+fn cpu(p: &Process) -> String {
+    format!("{:.1}%", p.cpu_percent.unwrap_or(0.0))
+}
+pub fn format_action_error(err: ProcessActionError, loc: &Localizer) -> String {
+    match err {
+        ProcessActionError::PermissionDenied => loc.tr("proc_err_eperm").into(),
+        ProcessActionError::NotFound => loc.tr("proc_err_not_found").into(),
+        ProcessActionError::Failed(code) if code != 0 => {
+            format!("{} (errno {code})", loc.tr("proc_err_failed"))
+        }
+        _ => loc.tr("proc_err_failed").into(),
+    }
 }
 fn mib(bytes: u64) -> String {
     format!("{:.1}", bytes as f64 / 1_048_576.)
@@ -177,12 +203,26 @@ pub fn render(
     let cpu_value = (snap.cpu.utilization_scope == CpuUtilizationScope::SystemWide)
         .then(|| snap.cpu.overall_utilization.copied())
         .flatten();
+    let hide_kernel = window.get_proc_hide_kernel();
+    let cpu_cmp = |a: &&Process, b: &&Process| {
+        a.cpu_percent
+            .unwrap_or(0.0)
+            .total_cmp(&b.cpu_percent.unwrap_or(0.0))
+            .then_with(|| a.memory.cmp(&b.memory))
+            .then_with(|| b.pid.cmp(&a.pid))
+    };
     let top_cpu = e
         .processes
         .iter()
-        .filter(|p| p.cpu_percent.is_some())
-        .max_by(|a, b| a.cpu_percent.unwrap().total_cmp(&b.cpu_percent.unwrap()));
-    let top_ram = e.processes.iter().max_by_key(|p| p.memory);
+        .filter(|p| !hide_kernel || !is_kernel_thread(p))
+        .max_by(cpu_cmp)
+        .or_else(|| e.processes.iter().max_by(cpu_cmp));
+    let top_ram = e
+        .processes
+        .iter()
+        .filter(|p| !hide_kernel || !is_kernel_thread(p))
+        .max_by_key(|p| p.memory)
+        .or_else(|| e.processes.iter().max_by_key(|p| p.memory));
     let unavailable = || loc.tr("status_unavailable").to_string();
     crate::app::update_vec_model(
         window.get_proc_summaries(),
@@ -219,7 +259,7 @@ pub fn render(
             ),
             summary(
                 "proc_top_cpu",
-                top_cpu.map(|p| cpu(p, loc)).unwrap_or_else(unavailable),
+                top_cpu.map(cpu).unwrap_or_else(unavailable),
                 top_cpu.map(|p| p.name.clone()).unwrap_or_default(),
                 loc,
             ),
@@ -242,6 +282,7 @@ pub fn render(
             .get_proc_own()
             .then_some(e.process_current_uid)
             .flatten(),
+        hide_kernel_threads: hide_kernel,
     };
     let selected = window.get_proc_selected().to_string();
     let stamp = (
@@ -286,7 +327,7 @@ pub fn render(
             key: p.key().encode().into(),
             name: p.name.clone().into(),
             pid: p.pid.to_string().into(),
-            cpu_text: cpu(p, loc).into(),
+            cpu_text: cpu(p).into(),
             memory_text: mib(p.memory).into(),
             user: if p.user.is_empty() {
                 unavailable()
@@ -326,6 +367,8 @@ pub fn render(
         .into(),
     );
     if let Some(p) = p {
+        window.set_proc_selected_label(format!("{} (PID {})", p.name, p.pid).into());
+        window.set_proc_selected_nice(p.nice.unwrap_or(99));
         let full_name = details
             .and_then(|d| d.executable.as_deref())
             .and_then(|s| std::path::Path::new(s).file_name())
@@ -335,8 +378,9 @@ pub fn render(
             row("proc_name", full_name, loc),
             row("PID", p.pid.to_string(), loc),
             row("proc_parent", p.ppid.to_string(), loc),
-            row("CPU", cpu(p, loc), loc),
+            row("CPU", cpu(p), loc),
             row("RAM", format!("{} MiB", mib(p.memory)), loc),
+            row("proc_nice", optional(p.nice, loc), loc),
             row(
                 "proc_user",
                 p.uid
@@ -375,6 +419,9 @@ pub fn render(
                 .into(),
             });
         }
+    } else {
+        window.set_proc_selected_label("".into());
+        window.set_proc_selected_nice(99);
     }
     crate::app::update_vec_model(window.get_proc_detail_rows(), info);
 }

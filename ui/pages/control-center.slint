@@ -4,13 +4,14 @@ import { ScrollView, Button } from "std-widgets.slint";
 import { Theme } from "../themes/theme.slint";
 import { I18n } from "../i18n/strings.slint";
 import { ControlSummary, ControlRow, DesktopSensorGroup } from "../models.slint";
-import { Card, SectionTitle, SummaryCard } from "../components/common.slint";
+import { Card, DashboardActionButton, SectionTitle, SummaryCard } from "../components/common.slint";
 import { CompactMetricRows } from "../components/compact-metric-rows.slint";
 import { TelemetryRows } from "../components/telemetry-rows.slint";
 import { TelemetryChart } from "../components/chart.slint";
 import { HistoryPanel } from "../components/history-panel.slint";
 export component ControlCenter inherits Rectangle {
     in property <bool> android-platform;
+    in property <bool> has-mangohud: !root.android-platform;
     in property <[DesktopSensorGroup]> desktop-sensor-groups;
     private property <bool> history-expanded: false;
     in property <length> left-inset;
@@ -60,18 +61,42 @@ export component ControlCenter inherits Rectangle {
                 }
             }
             if root.width >= 700px : HorizontalLayout {
-                spacing: 8px;
-                if !root.android-platform : Button { text: I18n.cc-open-studio; clicked => { root.navigate(11); } }
-                Button { text: I18n.cc-open-settings; clicked => { root.navigate(6); } }
-                Button { text: I18n.cc-open-diagnostics; clicked => { root.navigate(13); } }
+                spacing: 10px;
+                if root.has-mangohud : DashboardActionButton {
+                    label: I18n.cc-open-studio;
+                    icon: @image-url("../../assets/icons/desktop/studio.svg");
+                    clicked => { root.navigate(11); }
+                }
+                DashboardActionButton {
+                    label: I18n.cc-open-settings;
+                    icon: @image-url("../../assets/icons/desktop/settings.svg");
+                    clicked => { root.navigate(6); }
+                }
+                DashboardActionButton {
+                    label: I18n.cc-open-diagnostics;
+                    icon: @image-url("../../assets/icons/desktop/diagnostics.svg");
+                    clicked => { root.navigate(13); }
+                }
             }
             if root.width < 700px : VerticalLayout {
-                spacing: 6px;
-                if !root.android-platform : Button { text: I18n.cc-open-studio; clicked => { root.navigate(11); } }
+                spacing: 8px;
+                if root.has-mangohud : DashboardActionButton {
+                    label: I18n.cc-open-studio;
+                    icon: @image-url("../../assets/icons/desktop/studio.svg");
+                    clicked => { root.navigate(11); }
+                }
                 HorizontalLayout {
-                    spacing: 6px;
-                    Button { text: I18n.cc-open-settings; clicked => { root.navigate(6); } }
-                    Button { text: I18n.cc-open-diagnostics; clicked => { root.navigate(13); } }
+                    spacing: 8px;
+                    DashboardActionButton {
+                        label: I18n.cc-open-settings;
+                        icon: @image-url("../../assets/icons/desktop/settings.svg");
+                        clicked => { root.navigate(6); }
+                    }
+                    DashboardActionButton {
+                        label: I18n.cc-open-diagnostics;
+                        icon: @image-url("../../assets/icons/desktop/diagnostics.svg");
+                        clicked => { root.navigate(13); }
+                    }
                 }
             }
             if Theme.interface-mode == 0 && root.summaries.length >= 6 : Card {
@@ -85,7 +110,12 @@ export component ControlCenter inherits Rectangle {
                     padding: 14px; spacing: 10px;
                     SectionTitle { text: I18n.messages[151] + " · MangoHud"; }
                     Text { text: root.android-platform ? I18n.cc-android-fps-note : I18n.cc-fps-note; color: Theme.text-secondary; wrap: word-wrap; }
-                    if !root.android-platform : Button { text: I18n.cc-open-studio; primary: true; clicked => { root.navigate(11); } }
+                    if root.has-mangohud : DashboardActionButton {
+                        label: I18n.cc-open-studio;
+                        icon: @image-url("../../assets/icons/desktop/studio.svg");
+                        emphasized: true;
+                        clicked => { root.navigate(11); }
+                    }
                     if root.android-platform : TelemetryGrid { rows: root.performance; }
                     if !root.android-platform : DesktopSensors { groups: root.desktop-sensor-groups; overview: true; }
                 }
@@ -112,7 +142,11 @@ export component ControlCenter inherits Rectangle {
                 VerticalLayout { padding: 14px; spacing: 10px; SectionTitle { text: I18n.cc-sensors; } TelemetryGrid { rows: root.performance; } }
             }
             if !root.android-platform && Theme.interface-mode != 2 : DesktopSensors { groups: root.desktop-sensor-groups; overview: true; }
-            if !root.android-platform : Button { text: I18n.cc-sensors; clicked => { root.navigate(9); } }
+            if !root.android-platform : DashboardActionButton {
+                label: I18n.cc-sensors;
+                icon: @image-url("../../assets/icons/desktop/sensor.svg");
+                clicked => { root.navigate(9); }
+            }
             Button { text: I18n.cc-history; primary: root.history-expanded; clicked => { root.history-expanded = !root.history-expanded; } }
             if root.history-expanded : HistoryPanel {
                 source <=> root.history-source; range <=> root.history-range;

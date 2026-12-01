@@ -57,6 +57,7 @@ struct SharedState {
     render_cache: RenderCache,
     process_cache: crate::process_ui::ProcessUiCache,
     selected_process: Option<crate::monitoring::processes::ProcessKey>,
+    force_process_refresh: bool,
     control_gpu_id: Option<String>,
     control_histories: Vec<BoundedHistory>,
     control_chart_stamp: Option<(
@@ -142,6 +143,12 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             .unwrap_or_else(|| "/tmp".into())
             .into(),
     );
+    let caps = crate::platform::PlatformCapabilities::current();
+    window.set_cap_can_tune_gpu(caps.can_tune_gpu);
+    window.set_cap_can_kill_processes(caps.can_kill_processes);
+    window.set_cap_has_per_process_cpu(caps.has_per_process_cpu);
+    window.set_cap_has_mangohud(caps.has_mangohud_studio);
+    window.set_cap_can_benchmark(caps.has_benchmarks);
     window.set_cc_updating(true);
     window.set_current_page(settings.last_page);
     window.set_cc_settings_category(if settings.last_page == 11 {
@@ -157,6 +164,7 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
     window.set_proc_descending(settings.process_descending);
     window.set_proc_quick(settings.process_quick_filter);
     window.set_proc_own(settings.process_own_user);
+    window.set_proc_hide_kernel(settings.process_hide_kernel_threads);
     window.set_cc_updating(false);
     #[cfg(target_os = "linux")]
     slint::set_xdg_app_id("voltix")?;
@@ -235,6 +243,7 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
         render_cache: RenderCache::default(),
         process_cache: Default::default(),
         selected_process: None,
+        force_process_refresh: false,
         control_gpu_id: None,
         control_histories: (0..10).map(|_| BoundedHistory::new(901)).collect(),
         control_chart_stamp: None,
@@ -309,6 +318,7 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
 
     {
         let shared_c = shared.clone();
+        let condvar_c = condvar.clone();
         let weak = window.as_weak();
         window.on_page_changed(move || {
             if let (Ok(mut state), Some(win)) = (shared_c.lock(), weak.upgrade()) {
@@ -321,6 +331,8 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 if win.get_current_page() == 11 {
                     win.set_cc_settings_category(3);
                 }
+                let entering_processes =
+                    state.settings.last_page != 10 && win.get_current_page() == 10;
                 if state.settings.last_page != win.get_current_page() {
                     if win.get_current_page() == 8 {
                         win.set_cc_chart_source(7);
@@ -334,6 +346,10 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 win.set_cc_updating(false);
                 if previous != state.settings {
                     persist_settings(&state);
+                }
+                if entering_processes {
+                    state.force_process_refresh = true;
+                    condvar_c.notify_all();
                 }
                 state.control_chart_stamp = None;
                 render_snapshot_to_window(&win, &mut state);
@@ -353,6 +369,7 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 state.settings.process_descending = win.get_proc_descending();
                 state.settings.process_quick_filter = win.get_proc_quick().clamp(0, 2);
                 state.settings.process_own_user = win.get_proc_own();
+                state.settings.process_hide_kernel_threads = win.get_proc_hide_kernel();
                 state.selected_process = crate::monitoring::processes::ProcessKey::decode(
                     win.get_proc_selected().as_str(),
                 );
@@ -361,6 +378,108 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 }
                 state.control_chart_stamp = None;
                 render_snapshot_to_window(&win, &mut state);
+            }
+        });
+    }
+    {
+        let shared_c = shared.clone();
+        let condvar_c = condvar.clone();
+        let weak = window.as_weak();
+        window.on_proc_terminate(move |encoded| {
+            if let (Ok(mut state), Some(win)) = (shared_c.lock(), weak.upgrade()) {
+                let loc = &state.localizer;
+                match crate::monitoring::processes::ProcessKey::decode(encoded.as_str()) {
+                    Some(key) => match crate::monitoring::processes::terminate_process(key) {
+                        Ok(()) => {
+                            win.set_proc_action_error(false);
+                            win.set_proc_action_status(
+                                format!("{} {}.", loc.tr("proc_sent_term"), key.pid).into(),
+                            );
+                            state.force_process_refresh = true;
+                            condvar_c.notify_all();
+                        }
+                        Err(err) => {
+                            win.set_proc_action_error(true);
+                            win.set_proc_action_status(
+                                crate::process_ui::format_action_error(err, loc).into(),
+                            );
+                        }
+                    },
+                    None => {
+                        win.set_proc_action_error(true);
+                        win.set_proc_action_status(loc.tr("proc_err_not_found").into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let shared_c = shared.clone();
+        let condvar_c = condvar.clone();
+        let weak = window.as_weak();
+        window.on_proc_kill(move |encoded| {
+            if let (Ok(mut state), Some(win)) = (shared_c.lock(), weak.upgrade()) {
+                let loc = &state.localizer;
+                match crate::monitoring::processes::ProcessKey::decode(encoded.as_str()) {
+                    Some(key) => match crate::monitoring::processes::kill_process(key) {
+                        Ok(()) => {
+                            win.set_proc_action_error(false);
+                            win.set_proc_action_status(
+                                format!("{} {}.", loc.tr("proc_sent_kill"), key.pid).into(),
+                            );
+                            state.force_process_refresh = true;
+                            condvar_c.notify_all();
+                        }
+                        Err(err) => {
+                            win.set_proc_action_error(true);
+                            win.set_proc_action_status(
+                                crate::process_ui::format_action_error(err, loc).into(),
+                            );
+                        }
+                    },
+                    None => {
+                        win.set_proc_action_error(true);
+                        win.set_proc_action_status(loc.tr("proc_err_not_found").into());
+                    }
+                }
+            }
+        });
+    }
+    {
+        let shared_c = shared.clone();
+        let condvar_c = condvar.clone();
+        let weak = window.as_weak();
+        window.on_proc_set_nice(move |encoded, nice| {
+            if let (Ok(mut state), Some(win)) = (shared_c.lock(), weak.upgrade()) {
+                let loc = &state.localizer;
+                match crate::monitoring::processes::ProcessKey::decode(encoded.as_str()) {
+                    Some(key) => match crate::monitoring::processes::set_process_nice(key, nice) {
+                        Ok(()) => {
+                            win.set_proc_action_error(false);
+                            win.set_proc_action_status(
+                                format!(
+                                    "{} {:+} (PID {}).",
+                                    loc.tr("proc_nice_set"),
+                                    nice,
+                                    key.pid
+                                )
+                                .into(),
+                            );
+                            state.force_process_refresh = true;
+                            condvar_c.notify_all();
+                        }
+                        Err(err) => {
+                            win.set_proc_action_error(true);
+                            win.set_proc_action_status(
+                                crate::process_ui::format_action_error(err, loc).into(),
+                            );
+                        }
+                    },
+                    None => {
+                        win.set_proc_action_error(true);
+                        win.set_proc_action_status(loc.tr("proc_err_not_found").into());
+                    }
+                }
             }
         });
     }
@@ -577,6 +696,226 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
         });
     }
 
+    // Privilege-separated GPU Tuning / OC callbacks (never runs GUI as root)
+    #[cfg(target_os = "linux")]
+    {
+        use crate::gpu_tuning::{
+            client, default_profiles_path, load_profiles, save_profiles, AutoTuneConfig,
+            FanCurveConfig, FanCurvePoint, GpuTuningProfile, RpcRequest, RpcResponse,
+            DEFAULT_SOCKET_PATH,
+        };
+
+        let build_profile = |win: &AppWindow| -> GpuTuningProfile {
+            let gpu_id = win.get_selected_gpu().id.to_string();
+            GpuTuningProfile {
+                gpu_id,
+                power_limit_w: Some(win.get_gpu_tuning_power_w() as f64),
+                core_clock_offset_mhz: Some(win.get_gpu_tuning_core_offset_mhz()),
+                mem_clock_offset_mhz: Some(win.get_gpu_tuning_mem_offset_mhz()),
+                locked_core_min_mhz: None,
+                locked_core_max_mhz: None,
+                voltage_offset_mv: Some(win.get_gpu_tuning_voltage_offset_mv()),
+                fan_curve: Some(FanCurveConfig {
+                    enabled: win.get_gpu_tuning_fan_enabled(),
+                    hysteresis_c: 3,
+                    points: vec![
+                        FanCurvePoint { temp_c: 40, pwm_percent: win.get_gpu_tuning_fan_p1_pwm().clamp(0, 100) as u32 },
+                        FanCurvePoint { temp_c: 55, pwm_percent: win.get_gpu_tuning_fan_p2_pwm().clamp(0, 100) as u32 },
+                        FanCurvePoint { temp_c: 70, pwm_percent: win.get_gpu_tuning_fan_p3_pwm().clamp(0, 100) as u32 },
+                        FanCurvePoint { temp_c: 82, pwm_percent: win.get_gpu_tuning_fan_p4_pwm().clamp(0, 100) as u32 },
+                    ],
+                }),
+            }
+        };
+
+        {
+            let weak = window.as_weak();
+            window.on_gpu_tuning_connect(move || {
+                let weak_bg = weak.clone();
+                let gpu_id = weak
+                    .upgrade()
+                    .map(|w| w.get_selected_gpu().id.to_string())
+                    .unwrap_or_default();
+                thread::spawn(move || {
+                    let sock = std::path::Path::new(DEFAULT_SOCKET_PATH);
+                    if !client::is_daemon_reachable(sock) {
+                        if let Err(err) = client::launch_daemon_via_pkexec(sock) {
+                            let _ = slint::invoke_from_event_loop(move || {
+                                if let Some(w) = weak_bg.upgrade() {
+                                    w.set_gpu_tuning_daemon_connected(false);
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(err.into());
+                                }
+                            });
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(400));
+                    }
+                    let resp = client::send_request(sock, &RpcRequest::QueryLimits { gpu_id });
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak_bg.upgrade() {
+                            match resp {
+                                Ok(RpcResponse::Limits(limits)) => {
+                                    w.set_gpu_tuning_daemon_connected(true);
+                                    w.set_gpu_tuning_power_min(limits.power_min_w as f32);
+                                    w.set_gpu_tuning_power_max(limits.power_max_w as f32);
+                                    w.set_gpu_tuning_power_w(limits.power_default_w as f32);
+                                    w.set_gpu_tuning_error(false);
+                                    w.set_gpu_tuning_status("Connected to voltixd.".into());
+                                }
+                                Ok(RpcResponse::Error { message }) | Err(message) => {
+                                    w.set_gpu_tuning_daemon_connected(false);
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(message.into());
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let weak = window.as_weak();
+            window.on_gpu_tuning_apply(move || {
+                let Some(win) = weak.upgrade() else { return; };
+                let profile = build_profile(&win);
+                let weak_bg = weak.clone();
+                thread::spawn(move || {
+                    let resp = client::send_request(
+                        std::path::Path::new(DEFAULT_SOCKET_PATH),
+                        &RpcRequest::ApplyProfile { profile },
+                    );
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak_bg.upgrade() {
+                            match resp {
+                                Ok(RpcResponse::Applied { message }) => {
+                                    w.set_gpu_tuning_daemon_connected(true);
+                                    w.set_gpu_tuning_error(false);
+                                    w.set_gpu_tuning_status(message.into());
+                                }
+                                Ok(RpcResponse::Error { message }) | Err(message) => {
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(message.into());
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let weak = window.as_weak();
+            window.on_gpu_tuning_reset(move || {
+                let Some(win) = weak.upgrade() else { return; };
+                let gpu_id = win.get_selected_gpu().id.to_string();
+                let weak_bg = weak.clone();
+                thread::spawn(move || {
+                    let resp = client::send_request(
+                        std::path::Path::new(DEFAULT_SOCKET_PATH),
+                        &RpcRequest::ResetGpu { gpu_id },
+                    );
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak_bg.upgrade() {
+                            w.set_gpu_tuning_core_offset_mhz(0);
+                            w.set_gpu_tuning_mem_offset_mhz(0);
+                            w.set_gpu_tuning_voltage_offset_mv(0);
+                            w.set_gpu_tuning_fan_enabled(false);
+                            match resp {
+                                Ok(RpcResponse::Applied { message }) => {
+                                    w.set_gpu_tuning_error(false);
+                                    w.set_gpu_tuning_status(message.into());
+                                }
+                                Ok(RpcResponse::Error { message }) | Err(message) => {
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(message.into());
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let weak = window.as_weak();
+            window.on_gpu_tuning_save(move || {
+                let Some(win) = weak.upgrade() else { return; };
+                let profile = build_profile(&win);
+                if let Some(path) = default_profiles_path() {
+                    let mut map = load_profiles(&path);
+                    map.insert(profile.gpu_id.clone(), profile);
+                    match save_profiles(&path, &map) {
+                        Ok(()) => {
+                            win.set_gpu_tuning_error(false);
+                            win.set_gpu_tuning_status(
+                                format!("Saved GPU profile to {}", path.display()).into(),
+                            );
+                        }
+                        Err(err) => {
+                            win.set_gpu_tuning_error(true);
+                            win.set_gpu_tuning_status(format!("Save failed: {err}").into());
+                        }
+                    }
+                }
+            });
+        }
+        for (is_uv, register) in [
+            (true, AppWindow::on_gpu_tuning_auto_uv as fn(&AppWindow, _)),
+            (false, AppWindow::on_gpu_tuning_auto_oc as fn(&AppWindow, _)),
+        ] {
+            let weak = window.as_weak();
+            register(&window, move || {
+                let Some(win) = weak.upgrade() else { return; };
+                let gpu_id = win.get_selected_gpu().id.to_string();
+                let config = if is_uv {
+                    AutoTuneConfig::safe_undervolt()
+                } else {
+                    AutoTuneConfig::safe_overclock()
+                };
+                win.set_gpu_tuning_error(false);
+                win.set_gpu_tuning_status("Running guarded Auto-Tune via voltixd…".into());
+                let weak_bg = weak.clone();
+                thread::spawn(move || {
+                    let resp = client::send_request(
+                        std::path::Path::new(DEFAULT_SOCKET_PATH),
+                        &RpcRequest::StartAutoTune { gpu_id, config },
+                    );
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak_bg.upgrade() {
+                            match resp {
+                                Ok(RpcResponse::AutoTuneResult(report)) => {
+                                    if let Some(vo) = report.confirmed_profile.voltage_offset_mv {
+                                        w.set_gpu_tuning_voltage_offset_mv(vo);
+                                    }
+                                    if let Some(co) = report.confirmed_profile.core_clock_offset_mhz {
+                                        w.set_gpu_tuning_core_offset_mhz(co);
+                                    }
+                                    if let Some(path) = default_profiles_path() {
+                                        let mut map = load_profiles(&path);
+                                        map.insert(
+                                            report.confirmed_profile.gpu_id.clone(),
+                                            report.confirmed_profile,
+                                        );
+                                        let _ = save_profiles(&path, &map);
+                                    }
+                                    w.set_gpu_tuning_error(report.reverted);
+                                    w.set_gpu_tuning_status(report.reason.into());
+                                }
+                                Ok(RpcResponse::Error { message }) | Err(message) => {
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(message.into());
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                });
+            });
+        }
+    }
+
     {
         let shared_c = shared.clone();
         let weak = window.as_weak();
@@ -644,6 +983,212 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 condvar_c.notify_all();
             }
         });
+    }
+
+    // Asynchronous Disk & RAM benchmark worker controls (Diagnostics Tab)
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let bench_cancel = Arc::new(AtomicBool::new(false));
+        let size_from_idx = |idx: i32| -> u64 {
+            match idx {
+                0 => 256,
+                2 => 1024,
+                _ => 512,
+            }
+        };
+
+        {
+            let cancel = bench_cancel.clone();
+            let weak = window.as_weak();
+            window.on_cancel_benchmark(move || {
+                cancel.store(true, Ordering::SeqCst);
+                if let Some(win) = weak.upgrade() {
+                    win.set_bench_status("Cancelling benchmark…".into());
+                }
+            });
+        }
+        {
+            let cancel = bench_cancel.clone();
+            let shared_c = shared.clone();
+            let weak = window.as_weak();
+            window.on_run_disk_benchmark(move |mount_idx, size_idx| {
+                let Some(win) = weak.upgrade() else { return; };
+                if win.get_bench_running() {
+                    return;
+                }
+                let mount_path = shared_c
+                    .lock()
+                    .ok()
+                    .and_then(|s| s.latest_snapshot.as_ref().and_then(|snap| {
+                        snap.storage
+                            .get(mount_idx.max(0) as usize)
+                            .map(|d| PathBuf::from(&d.mount_point))
+                    }))
+                    .unwrap_or_else(std::env::temp_dir);
+
+                cancel.store(false, Ordering::SeqCst);
+                win.set_bench_running(true);
+                win.set_bench_progress(1.0);
+                win.set_bench_status(format!("Starting disk benchmark on {}…", mount_path.display()).into());
+                update_vec_model(win.get_bench_results(), Vec::new());
+
+                let cancel_bg = cancel.clone();
+                let weak_bg = weak.clone();
+                let cfg = crate::benchmarks::DiskBenchmarkConfig {
+                    mount_point: mount_path,
+                    file_size_mib: size_from_idx(size_idx),
+                    rand_burst_ms: 2000,
+                };
+                thread::spawn(move || {
+                    let result = crate::benchmarks::run_disk_benchmark(&cfg, &cancel_bg, |prog| {
+                        let weak_p = weak_bg.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = weak_p.upgrade() {
+                                w.set_bench_progress(prog.percent);
+                                w.set_bench_status(prog.phase.into());
+                            }
+                        });
+                    });
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak_bg.upgrade() {
+                            w.set_bench_running(false);
+                            match result {
+                                Ok(r) => {
+                                    w.set_bench_progress(100.0);
+                                    w.set_bench_status(
+                                        format!(
+                                            "Disk benchmark done ({}, {} MiB, {}).",
+                                            r.mount_point,
+                                            r.file_size_mib,
+                                            if r.used_direct_io { "O_DIRECT" } else { "sync_all" }
+                                        )
+                                        .into(),
+                                    );
+                                    let rows = vec![
+                                        ControlRow {
+                                            label: "Seq Read (1 MiB)".into(),
+                                            value: format!("{:.1} MiB/s", r.seq_read_mibs).into(),
+                                            detail: "".into(),
+                                        },
+                                        ControlRow {
+                                            label: "Seq Write (1 MiB)".into(),
+                                            value: format!("{:.1} MiB/s", r.seq_write_mibs).into(),
+                                            detail: "".into(),
+                                        },
+                                        ControlRow {
+                                            label: "Random 4K Read".into(),
+                                            value: format!(
+                                                "{:.1} MiB/s · {:.0} IOPS",
+                                                r.rand4k_read_mibs, r.rand4k_read_iops
+                                            )
+                                            .into(),
+                                            detail: "".into(),
+                                        },
+                                        ControlRow {
+                                            label: "Random 4K Write".into(),
+                                            value: format!(
+                                                "{:.1} MiB/s · {:.0} IOPS",
+                                                r.rand4k_write_mibs, r.rand4k_write_iops
+                                            )
+                                            .into(),
+                                            detail: "".into(),
+                                        },
+                                    ];
+                                    update_vec_model(w.get_bench_results(), rows);
+                                }
+                                Err(err) => {
+                                    w.set_bench_progress(0.0);
+                                    w.set_bench_status(err.to_string().into());
+                                }
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let cancel = bench_cancel.clone();
+            let shared_c = shared.clone();
+            let weak = window.as_weak();
+            window.on_run_ram_benchmark(move |size_idx| {
+                let Some(win) = weak.upgrade() else { return; };
+                if win.get_bench_running() {
+                    return;
+                }
+                let avail_ram = shared_c.lock().ok().and_then(|s| {
+                    s.latest_snapshot
+                        .as_ref()
+                        .and_then(|snap| snap.memory.available_bytes.copied())
+                });
+                cancel.store(false, Ordering::SeqCst);
+                win.set_bench_running(true);
+                win.set_bench_progress(1.0);
+                win.set_bench_status("Starting RAM bandwidth & latency benchmark…".into());
+                update_vec_model(win.get_bench_results(), Vec::new());
+
+                let cancel_bg = cancel.clone();
+                let weak_bg = weak.clone();
+                let mut cfg = crate::benchmarks::RamBenchmarkConfig::default();
+                cfg.requested_mib = size_from_idx(size_idx);
+                cfg.available_ram_bytes = avail_ram;
+
+                thread::spawn(move || {
+                    let result = crate::benchmarks::run_ram_benchmark(&cfg, &cancel_bg, |prog| {
+                        let weak_p = weak_bg.clone();
+                        let _ = slint::invoke_from_event_loop(move || {
+                            if let Some(w) = weak_p.upgrade() {
+                                w.set_bench_progress(prog.percent);
+                                w.set_bench_status(prog.phase.into());
+                            }
+                        });
+                    });
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(w) = weak_bg.upgrade() {
+                            w.set_bench_running(false);
+                            match result {
+                                Ok(r) => {
+                                    w.set_bench_progress(100.0);
+                                    w.set_bench_status(
+                                        format!(
+                                            "RAM benchmark done ({} MiB × {} threads).",
+                                            r.buffer_mib, r.threads
+                                        )
+                                        .into(),
+                                    );
+                                    let rows = vec![
+                                        ControlRow {
+                                            label: "RAM Seq Read".into(),
+                                            value: format!("{:.2} GB/s", r.read_gbs).into(),
+                                            detail: "".into(),
+                                        },
+                                        ControlRow {
+                                            label: "RAM Seq Write".into(),
+                                            value: format!("{:.2} GB/s", r.write_gbs).into(),
+                                            detail: "".into(),
+                                        },
+                                        ControlRow {
+                                            label: "RAM Copy (STREAM)".into(),
+                                            value: format!("{:.2} GB/s", r.copy_gbs).into(),
+                                            detail: "".into(),
+                                        },
+                                        ControlRow {
+                                            label: "DRAM Latency (Sattolo)".into(),
+                                            value: format!("{:.1} ns", r.latency_ns).into(),
+                                            detail: "".into(),
+                                        },
+                                    ];
+                                    update_vec_model(w.get_bench_results(), rows);
+                                }
+                                Err(err) => {
+                                    w.set_bench_progress(0.0);
+                                    w.set_bench_status(err.to_string().into());
+                                }
+                            }
+                        }
+                    });
+                });
+            });
+        }
     }
 
     // Spawn background monitoring thread
@@ -726,9 +1271,13 @@ fn spawn_monitor_thread(
                         paused = false;
                     }
                 }
-                if let Ok(state) = shared.lock() {
+                if let Ok(mut state) = shared.lock() {
                     engine.want_processes = state.settings.last_page == 10;
                     engine.selected_process = state.selected_process;
+                    if state.force_process_refresh {
+                        state.force_process_refresh = false;
+                        engine.invalidate_processes();
+                    }
                 }
                 let snapshot = engine.collect_snapshot();
 
@@ -926,6 +1475,12 @@ fn apply_settings_to_window(
 
 pub fn apply_i18n_to_window(window: &AppWindow, loc: &Localizer) {
     let was_updating = window.get_cc_updating();
+    let caps = crate::platform::PlatformCapabilities::current();
+    window.set_cap_can_tune_gpu(caps.can_tune_gpu);
+    window.set_cap_can_kill_processes(caps.can_kill_processes);
+    window.set_cap_has_per_process_cpu(caps.has_per_process_cpu);
+    window.set_cap_has_mangohud(caps.has_mangohud_studio);
+    window.set_cap_can_benchmark(caps.has_benchmarks);
     window.set_cc_updating(true);
     crate::control_center::localize(window, loc);
     let i18n = window.global::<I18n>();
@@ -1020,6 +1575,17 @@ pub fn apply_i18n_to_window(window: &AppWindow, loc: &Localizer) {
     i18n.set_gpu_power_draw(SharedString::from(loc.tr("gpu_power_draw")));
     i18n.set_gpu_power_limit(SharedString::from(loc.tr("gpu_power_limit")));
     i18n.set_gpu_fan_speed(SharedString::from(loc.tr("gpu_fan_speed")));
+    i18n.set_gpu_tuning_title(SharedString::from(loc.tr("gpu_tuning_title")));
+    i18n.set_gpu_tuning_apply(SharedString::from(loc.tr("gpu_tuning_apply")));
+    i18n.set_gpu_tuning_reset(SharedString::from(loc.tr("gpu_tuning_reset")));
+    i18n.set_gpu_tuning_save(SharedString::from(loc.tr("gpu_tuning_save")));
+    i18n.set_gpu_tuning_connect(SharedString::from(loc.tr("gpu_tuning_connect")));
+    i18n.set_gpu_tuning_auto_uv(SharedString::from(loc.tr("gpu_tuning_auto_uv")));
+    i18n.set_gpu_tuning_auto_oc(SharedString::from(loc.tr("gpu_tuning_auto_oc")));
+    i18n.set_gpu_tuning_fan_curve(SharedString::from(loc.tr("gpu_tuning_fan_curve")));
+    i18n.set_gpu_tuning_core_offset(SharedString::from(loc.tr("gpu_tuning_core_offset")));
+    i18n.set_gpu_tuning_mem_offset(SharedString::from(loc.tr("gpu_tuning_mem_offset")));
+    i18n.set_gpu_tuning_voltage_offset(SharedString::from(loc.tr("gpu_tuning_voltage_offset")));
     i18n.set_gpu_history_title(SharedString::from(loc.tr("gpu_history_title")));
 
     i18n.set_mem_total(SharedString::from(loc.tr("mem_total")));
@@ -1416,6 +1982,12 @@ fn render_snapshot_to_window(window: &AppWindow, state: &mut SharedState) {
         loc,
     )));
     window.set_storage_notice_text(SharedString::from(build_storage_notice(&snap.storage, loc)));
+    let mounts: Vec<SharedString> = snap
+        .storage
+        .iter()
+        .map(|s| SharedString::from(s.mount_point.as_str()))
+        .collect();
+    update_vec_model(window.get_bench_mounts(), mounts);
 
     crate::control_center::render(window, snap, loc, selected_idx);
     crate::process_ui::render(window, snap, loc, &mut state.process_cache);
@@ -1591,8 +2163,18 @@ fn gpu_to_ui_item(gpu: &GpuTelemetry, loc: &Localizer, temp_unit: TemperatureUni
         format_metric_str(&gpu.power_draw_watts, loc, |w| format!("{w:.1} W"));
     let (power_limit_text, power_limit_status) =
         format_metric_str(&gpu.power_limit_watts, loc, |w| format!("{w:.0} W"));
-    let (fan_text, fan_status) =
-        format_metric_str(&gpu.fan_speed_percent, loc, |p| format!("{p}%"));
+    let (fan_text, fan_status) = match (&gpu.fan_speed_percent, &gpu.fan_rpm) {
+        (crate::models::metrics::MetricValue::Available(p), crate::models::metrics::MetricValue::Available(rpm)) => {
+            (SharedString::from(format!("{p}% · {rpm} RPM")), 0)
+        }
+        (crate::models::metrics::MetricValue::Available(p), _) => {
+            (SharedString::from(format!("{p}%")), 0)
+        }
+        (_, crate::models::metrics::MetricValue::Available(rpm)) => {
+            (SharedString::from(format!("{rpm} RPM")), 0)
+        }
+        _ => format_metric_str(&gpu.fan_speed_percent, loc, |p| format!("{p}%")),
+    };
 
     GpuItem {
         id: SharedString::from(gpu.id.as_str()),

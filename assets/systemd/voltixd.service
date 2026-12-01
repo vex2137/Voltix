@@ -1,0 +1,15 @@
+[Unit]
+Description=Voltix Privileged GPU Tuning Helper Daemon
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/voltixd --socket /run/voltixd.sock
+Restart=on-failure
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/sys/class/drm /sys/class/hwmon /run
+
+[Install]
+WantedBy=multi-user.target

@@ -138,6 +138,12 @@ pub fn localize(window: &AppWindow, loc: &Localizer) {
     i18n.set_cc_open_studio(loc.tr("cc_open_studio").into());
     i18n.set_cc_open_settings(loc.tr("cc_open_settings").into());
     i18n.set_cc_open_diagnostics(loc.tr("cc_open_diagnostics").into());
+    i18n.set_bench_title(loc.tr("bench_title").into());
+    i18n.set_bench_disk_run(loc.tr("bench_disk_run").into());
+    i18n.set_bench_ram_run(loc.tr("bench_ram_run").into());
+    i18n.set_bench_cancel(loc.tr("bench_cancel").into());
+    i18n.set_bench_mount(loc.tr("bench_mount").into());
+    i18n.set_bench_size(loc.tr("bench_size").into());
     i18n.set_cc_sensors_note(loc.tr("cc_sensors_note").into());
     i18n.set_cc_android_limits(loc.tr("cc_android_limits").into());
     i18n.set_cc_network_permission(loc.tr("cc_network_permission").into());
@@ -321,6 +327,7 @@ pub fn filter_processes<'a>(processes: &'a [Process], query: &str, sort: i32) ->
             query: query.into(),
             sort,
             descending: sort != 2,
+            hide_kernel_threads: false,
             ..Default::default()
         },
     )
@@ -541,7 +548,9 @@ pub fn render(window: &AppWindow, snap: &TelemetrySnapshot, loc: &Localizer, gpu
         row(
             "cc_gpu_temp",
             value(gpu.and_then(|g| g.temperature_celsius.copied()), " °C", loc),
-            String::new(),
+            gpu.and_then(|g| g.hotspot_temperature_celsius.copied())
+                .map(|h| format!("Hotspot {h:.0} °C"))
+                .unwrap_or_default(),
             loc,
         ),
         row(
@@ -570,13 +579,17 @@ pub fn render(window: &AppWindow, snap: &TelemetrySnapshot, loc: &Localizer, gpu
         ),
         row(
             "cc_gpu_fan",
-            value(
-                gpu.and_then(|g| g.fan_speed_percent.copied())
-                    .map(f64::from),
-                "%",
-                loc,
-            ),
-            String::new(),
+            match (
+                gpu.and_then(|g| g.fan_speed_percent.copied()),
+                gpu.and_then(|g| g.fan_rpm.copied()),
+            ) {
+                (Some(pct), _) => format!("{pct}%"),
+                (None, Some(rpm)) => format!("{rpm} RPM"),
+                (None, None) => loc.tr("status_unavailable").into(),
+            },
+            gpu.and_then(|g| g.fan_rpm.copied())
+                .map(|rpm| format!("{rpm} RPM"))
+                .unwrap_or_default(),
             loc,
         ),
     ];

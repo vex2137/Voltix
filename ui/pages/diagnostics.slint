@@ -15,7 +15,7 @@ component DiagnosticEntry inherits Rectangle {
                 padding-top: 6px; padding-bottom: 6px; spacing: 8px;
                 Text { text: root.item.label; horizontal-stretch: 1; min-width: 0px; vertical-stretch: 0; vertical-alignment: center; color: Theme.text-secondary; wrap: word-wrap; font-size: 12px; }
                 Text { text: root.item.value; max-width: root.width * 0.46; min-width: 0px; vertical-stretch: 0; vertical-alignment: center; horizontal-alignment: right; color: Theme.text-primary; wrap: word-wrap; font-size: 12px; font-weight: 600; }
-                if root.item.detail != "" : Image { source: @image-url("../../assets/icons/mobile/chevron.svg"); width: 16px; height: 20px; colorize: Theme.accent; transform-rotation: root.expanded ? 90deg : 0deg; }
+                if root.item.detail != "" : Image { source: @image-url("../../assets/icons/mobile/chevron.svg"); width: 16px; height: 16px; image-fit: contain; colorize: Theme.accent; transform-rotation: root.expanded ? 90deg : 0deg; }
             }
             TouchArea { enabled: root.item.detail != ""; accessible-role: button; accessible-label: root.item.label + ": " + root.item.value + ". " + I18n.hotfix-technical; clicked => { root.expanded = !root.expanded; } }
         }

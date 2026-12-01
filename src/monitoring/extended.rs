@@ -138,6 +138,8 @@ pub struct ExtendedMonitor {
     #[cfg(target_os = "android")]
     platform_time: Option<u64>,
     expensive_at: Option<Instant>,
+    #[cfg(target_os = "linux")]
+    processes_at: Option<Instant>,
     net: HashMap<String, (u64, u64)>,
     #[cfg(target_os = "linux")]
     disk: HashMap<String, (u64, u64)>,
@@ -152,6 +154,8 @@ impl Default for ExtendedMonitor {
             #[cfg(target_os = "android")]
             platform_time: None,
             expensive_at: None,
+            #[cfg(target_os = "linux")]
+            processes_at: None,
             net: HashMap::new(),
             #[cfg(target_os = "linux")]
             disk: HashMap::new(),
@@ -162,6 +166,12 @@ impl Default for ExtendedMonitor {
     }
 }
 impl ExtendedMonitor {
+    pub fn invalidate_processes(&mut self) {
+        #[cfg(target_os = "linux")]
+        {
+            self.processes_at = None;
+        }
+    }
     pub fn collect(&mut self, want_processes: bool, selected: Option<ProcessKey>) -> Extended {
         let now = Instant::now();
         let seconds = now.duration_since(self.previous).as_secs_f64();
@@ -250,7 +260,21 @@ impl ExtendedMonitor {
                         line.split_whitespace()
                             .find_map(|v| v.strip_prefix("avg10=").and_then(|n| n.parse().ok()))
                     });
-                if want_processes {
+            }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            if want_processes {
+                let cadence = if self.process_monitor.has_delta() {
+                    Duration::from_secs(2)
+                } else {
+                    Duration::from_millis(500)
+                };
+                if self
+                    .processes_at
+                    .is_none_or(|last| now.duration_since(last) >= cadence)
+                {
+                    self.processes_at = Some(now);
                     let sample = self.process_monitor.sample(now, selected);
                     self.cached.processes = sample.rows;
                     self.cached.process_count = sample.count;
@@ -260,12 +284,13 @@ impl ExtendedMonitor {
                     self.cached.process_generation = sample.generation;
                     self.cached.process_truncated = sample.truncated;
                     self.cached.process_details = sample.details;
-                } else {
-                    self.process_monitor.reset();
-                    self.cached.processes = Arc::default();
-                    self.cached.processes_available = false;
-                    self.cached.process_details = None;
                 }
+            } else {
+                self.processes_at = None;
+                self.process_monitor.reset();
+                self.cached.processes = Arc::default();
+                self.cached.processes_available = false;
+                self.cached.process_details = None;
             }
         }
         #[cfg(not(target_os = "linux"))]

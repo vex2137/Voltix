@@ -754,6 +754,7 @@ pub fn collect_android_gpus() -> Vec<GpuTelemetry> {
         vram_free_bytes: MetricValue::Unsupported(uma_reason.clone()),
         vram_utilization_percent: MetricValue::Unsupported(uma_reason),
         temperature_celsius: read_android_gpu_temperature(),
+        hotspot_temperature_celsius: MetricValue::Unsupported("Not exposed on Android".to_string()),
         core_clock_mhz: read_android_gpu_clock_mhz(),
         memory_clock_mhz: MetricValue::Unsupported("Not exposed on Android".to_string()),
         power_draw_watts: MetricValue::Unsupported(
@@ -762,7 +763,9 @@ pub fn collect_android_gpus() -> Vec<GpuTelemetry> {
         power_limit_watts: MetricValue::Unsupported(
             "Not exposed via unprivileged sysfs".to_string(),
         ),
+        fan_rpm: MetricValue::Unsupported("Not applicable".to_string()),
         fan_speed_percent: MetricValue::Unsupported("Not applicable".to_string()),
+        pcie_link: MetricValue::Unsupported("Not applicable on Android SoC".to_string()),
     }]
 }
 
@@ -820,4 +823,43 @@ pub fn collect_android_storage() -> Vec<StorageDeviceTelemetry> {
     }
 
     results
+}
+
+/// Trait adapter exposing Android's sandbox-aware Vulkan/sysfs GPU telemetry via `GpuProvider`.
+#[derive(Default)]
+pub struct AndroidGpuProvider;
+
+impl crate::platform::GpuProvider for AndroidGpuProvider {
+    fn name(&self) -> &'static str {
+        "android-vulkan-sysfs"
+    }
+
+    fn collect(&mut self, _seen_pci_slots: &HashSet<String>) -> Vec<GpuTelemetry> {
+        collect_android_gpus()
+    }
+}
+
+/// Trait adapter exposing Android `/sys/class/thermal/thermal_zone*` sensors via `SensorProvider`.
+#[derive(Default)]
+pub struct AndroidSensorProvider;
+
+impl crate::platform::SensorProvider for AndroidSensorProvider {
+    fn collect_sensors(&mut self) -> Vec<crate::monitoring::extended::Sensor> {
+        let mut out = Vec::new();
+        if let MetricValue::Available(t) = read_android_cpu_temperature() {
+            out.push(crate::monitoring::extended::Sensor {
+                name: "thermal_zone: CPU".into(),
+                value: t,
+                unit: "°C".into(),
+            });
+        }
+        if let MetricValue::Available(t) = read_android_gpu_temperature() {
+            out.push(crate::monitoring::extended::Sensor {
+                name: "thermal_zone: GPU".into(),
+                value: t,
+                unit: "°C".into(),
+            });
+        }
+        out
+    }
 }

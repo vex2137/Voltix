@@ -1,5 +1,8 @@
 use voltix::{
-    monitoring::processes::{cpu_delta, parse_effective_uid, parse_process, Process, ProcessKey},
+    monitoring::processes::{
+        cpu_delta, cpu_percent_from_system_ticks, is_kernel_thread, parse_effective_uid,
+        parse_proc_stat_totals, parse_process, Process, ProcessActionError, ProcessKey,
+    },
     process_ui::{filtered, Filter},
 };
 
@@ -203,4 +206,105 @@ fn selected_command_lines_are_not_added_to_existing_snapshot_exports() {
     };
     let json = serde_json::to_string(&data).unwrap();
     assert!(!json.contains("process_details") && !json.contains("private-command-argument"));
+}
+
+#[test]
+fn proc_stat_totals_and_htop_cpu_percent_formula() {
+    let stat = "cpu  1000 100 500 8000 200 10 90 100 50 5\ncpu0 500 50 250 4000 100 5 45 50\ncpu1 500 50 250 4000 100 5 45 50\nintr 123\n";
+    assert_eq!(parse_proc_stat_totals(stat), Some((10_000, 2)));
+    // 2 logical CPUs, 400 total jiffies elapsed (= 200 jiffies/core):
+    // 200 proc ticks => 100.0%, 300 proc ticks => 150.0%
+    assert_eq!(
+        cpu_percent_from_system_ticks(100, 300, 10_000, 10_400, 2),
+        Some(100.0)
+    );
+    assert_eq!(
+        cpu_percent_from_system_ticks(100, 400, 10_000, 10_400, 2),
+        Some(150.0)
+    );
+    assert_eq!(
+        cpu_percent_from_system_ticks(100, 200, 10_000, 10_000, 2),
+        None
+    );
+}
+
+#[test]
+fn kernel_thread_filter_and_cpu_sort_ram_tiebreaker() {
+    let processes = vec![
+        Process {
+            pid: 1,
+            ppid: 0,
+            name: "systemd".into(),
+            cpu_percent: Some(0.0),
+            memory: 16 * 1024 * 1024,
+            start_ticks: 1,
+            ..Default::default()
+        },
+        Process {
+            pid: 2,
+            ppid: 0,
+            name: "kthreadd".into(),
+            cpu_percent: Some(0.0),
+            memory: 0,
+            start_ticks: 2,
+            ..Default::default()
+        },
+        Process {
+            pid: 55,
+            ppid: 2,
+            name: "kworker/0:1".into(),
+            cpu_percent: Some(5.0),
+            memory: 0,
+            start_ticks: 55,
+            ..Default::default()
+        },
+        Process {
+            pid: 500,
+            ppid: 1,
+            name: "firefox".into(),
+            cpu_percent: Some(0.0),
+            memory: 900 * 1024 * 1024,
+            start_ticks: 500,
+            ..Default::default()
+        },
+    ];
+    assert!(is_kernel_thread(&processes[1]));
+    assert!(is_kernel_thread(&processes[2]));
+    assert!(!is_kernel_thread(&processes[0]));
+
+    let mut f = Filter::default();
+    assert!(f.hide_kernel_threads);
+    // Kernel threads hidden; tied 0.0% CPU breaks tie by RAM descending (firefox before systemd).
+    let shown: Vec<_> = filtered(&processes, &f).iter().map(|p| p.pid).collect();
+    assert_eq!(shown, vec![500, 1]);
+
+    f.hide_kernel_threads = false;
+    let all: Vec<_> = filtered(&processes, &f).iter().map(|p| p.pid).collect();
+    assert_eq!(all, vec![55, 500, 1, 2]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn process_action_verifies_lifetime_and_reports_eperm() {
+    use voltix::monitoring::processes::terminate_process;
+    // Mismatched start_ticks must reject before signaling.
+    assert_eq!(
+        terminate_process(ProcessKey {
+            pid: std::process::id(),
+            start_ticks: u64::MAX,
+        }),
+        Err(ProcessActionError::NotFound)
+    );
+    // Signaling PID 1 as unprivileged user must fail with PermissionDenied (EPERM).
+    if unsafe { libc::geteuid() } != 0 {
+        let pages = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as u64;
+        if let Ok(stat) = std::fs::read_to_string("/proc/1/stat") {
+            if let Some((p, _, _)) = parse_process(1, &stat, pages) {
+                assert_eq!(
+                    terminate_process(p.key()),
+                    Err(ProcessActionError::PermissionDenied)
+                );
+            }
+        }
+    }
 }

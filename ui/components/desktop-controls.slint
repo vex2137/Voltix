@@ -15,7 +15,7 @@ export component DesktopAction inherits Rectangle {
         if event.text == Key.Return || event.text == " " { root.clicked(); return accept; } return reject;
     } }
     Text { x: 10px; width: max(0px,parent.width - 20px); height: 100%; text: root.label; color: root.kind == 1 ? Theme.on-accent : (root.kind == 2 ? Theme.accent-red : Theme.text-primary); horizontal-alignment: center; vertical-alignment: center; font-size: 12px; font-weight: root.kind == 1 ? 600 : 500; wrap: word-wrap; }
-    pointer := TouchArea { enabled: root.enabled; clicked => { focus.focus(); root.clicked(); } }
+    pointer := TouchArea { enabled: root.enabled; mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default; clicked => { focus.focus(); root.clicked(); } }
 }
 export component DesktopNavItem inherits Rectangle {
     in property <string> label;
@@ -32,10 +32,10 @@ export component DesktopNavItem inherits Rectangle {
     HorizontalLayout { padding-left: 10px; padding-right: 6px; spacing: 8px;
         if root.has-icon : Rectangle {
             width: 20px;
-            Image { y: (parent.height - self.height) / 2; source: root.icon; width: 20px; height: 20px; image-fit: contain; colorize: root.active ? Theme.accent : Theme.text-secondary; }
+            Image { y: Math.round((parent.height - self.height) / 2px) * 1px; source: root.icon; width: 20px; height: 20px; image-fit: contain; colorize: root.active ? Theme.accent : Theme.text-secondary; }
         }
-        Text { text: root.label; color: root.active ? Theme.accent : Theme.text-secondary; font-size: 12.5px; font-weight: root.active ? 600 : 500; vertical-alignment: center; overflow: elide; min-width: 0px; }
+        Text { text: root.label; color: root.active ? Theme.accent : Theme.text-secondary; font-size: 13px; font-weight: root.active ? 600 : 500; vertical-alignment: center; overflow: elide; min-width: 0px; }
     }
     focus := FocusScope { key-pressed(event) => { if event.text == Key.Return || event.text == " " { root.clicked(); return accept; } return reject; } }
-    pointer := TouchArea { clicked => { focus.focus(); root.clicked(); } }
+    pointer := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { focus.focus(); root.clicked(); } }
 }

@@ -1,7 +1,16 @@
-//! Read-only Linux process sampling. PID + start ticks identify a process lifetime.
+//! Linux process sampling and lifecycle actions. PID + start ticks identify a process lifetime.
 use serde::Serialize;
 
 pub const PROCESS_LIMIT: usize = 2048;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessActionError {
+    InvalidTarget,
+    NotFound,
+    PermissionDenied,
+    Unsupported,
+    Failed(i32),
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
 pub struct ProcessKey {
@@ -34,6 +43,7 @@ pub struct Process {
     pub user: String,
     pub state: char,
     pub threads: Option<u64>,
+    pub nice: Option<i32>,
 }
 impl Process {
     pub fn key(&self) -> ProcessKey {
@@ -42,6 +52,10 @@ impl Process {
             start_ticks: self.start_ticks,
         }
     }
+}
+
+pub fn is_kernel_thread(p: &Process) -> bool {
+    p.pid == 2 || p.ppid == 2
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -60,8 +74,9 @@ pub fn parse_process(pid: u32, stat: &str, page_size: u64) -> Option<(Process, u
     let state = fields.next()?.chars().next()?;
     let ppid = fields.next()?.parse().ok()?;
     let user_ticks = fields.nth(9)?.parse::<u64>().ok()?; // field 14
-    let ticks = user_ticks.checked_add(fields.next()?.parse().ok()?)?;
-    let threads = fields.nth(4)?.parse().ok()?; // field 20
+    let ticks = user_ticks.checked_add(fields.next()?.parse().ok()?)?; // field 15
+    let nice = fields.nth(3)?.parse::<i32>().ok()?; // field 19
+    let threads = fields.next()?.parse().ok()?; // field 20
     let start = fields.nth(1)?.parse().ok()?; // field 22
     let rss = fields.nth(1)?.parse::<u64>().ok()?; // field 24
     Some((
@@ -77,6 +92,7 @@ pub fn parse_process(pid: u32, stat: &str, page_size: u64) -> Option<(Process, u
             ppid,
             state,
             threads: Some(threads),
+            nice: Some(nice),
             ..Process::default()
         },
         ticks,
@@ -94,6 +110,54 @@ pub fn parse_effective_uid(status: &str) -> Option<u32> {
             .parse()
             .ok()
     })
+}
+
+/// Parse total system jiffies (first 8 fields: user..=steal) and logical CPU count from `/proc/stat`.
+pub fn parse_proc_stat_totals(stat: &str) -> Option<(u64, usize)> {
+    let mut total_ticks = None;
+    let mut logical_cpus = 0usize;
+    for line in stat.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(label) = parts.next() else {
+            continue;
+        };
+        if label == "cpu" {
+            let mut sum = 0u64;
+            let mut count = 0usize;
+            for field in parts.take(8) {
+                sum = sum.checked_add(field.parse::<u64>().ok()?)?;
+                count += 1;
+            }
+            if count >= 4 {
+                total_ticks = Some(sum);
+            }
+        } else if let Some(rest) = label.strip_prefix("cpu") {
+            if !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()) {
+                logical_cpus += 1;
+            }
+        }
+    }
+    total_ticks.map(|t| (t, logical_cpus))
+}
+
+/// Compute per-process CPU% relative to total system jiffies scaled by logical cores
+/// so 1 full core equals 100.0% (matching `htop` and standard Linux monitors).
+pub fn cpu_percent_from_system_ticks(
+    prev_proc_ticks: u64,
+    curr_proc_ticks: u64,
+    prev_total_ticks: u64,
+    curr_total_ticks: u64,
+    num_logical_cpus: usize,
+) -> Option<f64> {
+    if num_logical_cpus == 0 {
+        return None;
+    }
+    let total_delta = curr_total_ticks.checked_sub(prev_total_ticks)?;
+    if total_delta == 0 {
+        return None;
+    }
+    let proc_delta = curr_proc_ticks.checked_sub(prev_proc_ticks)?;
+    Some((proc_delta as f64 / total_delta as f64) * num_logical_cpus as f64 * 100.0)
 }
 
 /// Linux process CPU is a percentage of one logical core, and may exceed 100%.
@@ -118,8 +182,11 @@ mod linux {
 
     #[derive(Default)]
     pub struct ProcessMonitor {
-        previous: HashMap<ProcessKey, u64>,
+        previous: HashMap<u32, u64>,
+        previous_start: HashMap<u32, u64>,
+        previous_total_ticks: Option<u64>,
         at: Option<Instant>,
+        has_delta: bool,
         users: HashMap<u32, String>,
         users_at: Option<Instant>,
         generation: u64,
@@ -135,9 +202,15 @@ mod linux {
         pub details: Option<ProcessDetails>,
     }
     impl ProcessMonitor {
+        pub fn has_delta(&self) -> bool {
+            self.has_delta
+        }
         pub fn reset(&mut self) {
             self.previous.clear();
+            self.previous_start.clear();
+            self.previous_total_ticks = None;
             self.at = None;
+            self.has_delta = false;
         }
         pub fn sample(&mut self, now: Instant, selected: Option<ProcessKey>) -> ProcessSample {
             self.generation = self.generation.wrapping_add(1);
@@ -157,7 +230,19 @@ mod linux {
                     .collect();
                 self.users_at = Some(now);
             }
+            let prev_total_ticks = self.previous_total_ticks;
+            let stat_totals = fs::read_to_string("/proc/stat")
+                .ok()
+                .and_then(|s| parse_proc_stat_totals(&s));
+            let curr_total_ticks = stat_totals.map(|(t, _)| t);
+            let num_logical_cpus = stat_totals
+                .map(|(_, c)| c)
+                .filter(|&c| c > 0)
+                .unwrap_or_else(|| {
+                    unsafe { libc::sysconf(libc::_SC_NPROCESSORS_ONLN) }.max(1) as usize
+                });
             let dt = self.at.map(|at| now.duration_since(at).as_secs_f64());
+            let had_prev = self.at.is_some();
             self.at = Some(now);
             let ticks = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
             let pages = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
@@ -167,6 +252,7 @@ mod linux {
             let mut count = 0;
             let mut attempted = 0;
             let mut next = HashMap::with_capacity(self.previous.len());
+            let mut next_start = HashMap::with_capacity(self.previous_start.len());
             for entry in entries.into_iter().flatten().filter_map(Result::ok) {
                 let Some(pid) = entry
                     .file_name()
@@ -181,7 +267,7 @@ mod linux {
                 }
                 attempted += 1;
                 let path = entry.path();
-                let Some((mut p, current, _)) = fs::read_to_string(path.join("stat"))
+                let Some((mut p, current, start)) = fs::read_to_string(path.join("stat"))
                     .ok()
                     .and_then(|s| parse_process(pid, &s, pages as u64))
                 else {
@@ -191,15 +277,33 @@ mod linux {
                     .ok()
                     .and_then(|s| parse_effective_uid(&s));
                 p.user = self.user(p.uid);
-                p.cpu_percent = dt.and_then(|dt| {
-                    self.previous
-                        .get(&p.key())
-                        .and_then(|old| cpu_delta(*old, current, dt, ticks as u64))
-                });
-                next.insert(p.key(), current);
+                let same_lifetime = self.previous_start.get(&pid).copied() == Some(start);
+                p.cpu_percent = if same_lifetime {
+                    self.previous.get(&pid).and_then(|&old| {
+                        prev_total_ticks
+                            .zip(curr_total_ticks)
+                            .and_then(|(prev_tot, curr_tot)| {
+                                cpu_percent_from_system_ticks(
+                                    old,
+                                    current,
+                                    prev_tot,
+                                    curr_tot,
+                                    num_logical_cpus,
+                                )
+                            })
+                            .or_else(|| dt.and_then(|dt| cpu_delta(old, current, dt, ticks as u64)))
+                    })
+                } else {
+                    None
+                };
+                next.insert(pid, current);
+                next_start.insert(pid, start);
                 rows.push(p);
             }
             self.previous = next;
+            self.previous_start = next_start;
+            self.previous_total_ticks = curr_total_ticks;
+            self.has_delta = had_prev;
             // /proc/loadavg reports all existing kernel scheduling entities (threads).
             let threads = fs::read_to_string("/proc/loadavg")
                 .ok()
@@ -264,6 +368,85 @@ mod linux {
         let p = parse_process(key.pid, &fs::read_to_string(root.join("stat")).ok()?, pages)?.0;
         (p.key() == key).then_some(p)
     }
+
+    fn verify_lifetime(key: ProcessKey) -> Result<(), ProcessActionError> {
+        if key.pid == 0 {
+            return Err(ProcessActionError::InvalidTarget);
+        }
+        let pages = unsafe { libc::sysconf(libc::_SC_PAGESIZE) }.max(1) as u64;
+        let root = std::path::PathBuf::from(format!("/proc/{}", key.pid));
+        read_key(&root, pages, key)
+            .map(|_| ())
+            .ok_or(ProcessActionError::NotFound)
+    }
+
+    fn map_errno() -> ProcessActionError {
+        match std::io::Error::last_os_error().raw_os_error() {
+            Some(libc::EPERM | libc::EACCES) => ProcessActionError::PermissionDenied,
+            Some(libc::ESRCH) => ProcessActionError::NotFound,
+            Some(code) => ProcessActionError::Failed(code),
+            None => ProcessActionError::Failed(0),
+        }
+    }
+
+    pub fn send_signal(key: ProcessKey, signal: libc::c_int) -> Result<(), ProcessActionError> {
+        verify_lifetime(key)?;
+        let rc = unsafe { libc::kill(key.pid as libc::pid_t, signal) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(map_errno())
+        }
+    }
+
+    pub fn set_priority(key: ProcessKey, nice: i32) -> Result<(), ProcessActionError> {
+        if !(-20..=19).contains(&nice) {
+            return Err(ProcessActionError::InvalidTarget);
+        }
+        verify_lifetime(key)?;
+        let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, key.pid as libc::id_t, nice) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            Err(map_errno())
+        }
+    }
 }
 #[cfg(target_os = "linux")]
 pub use linux::ProcessMonitor;
+
+pub fn terminate_process(key: ProcessKey) -> Result<(), ProcessActionError> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::send_signal(key, libc::SIGTERM)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = key;
+        Err(ProcessActionError::Unsupported)
+    }
+}
+
+pub fn kill_process(key: ProcessKey) -> Result<(), ProcessActionError> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::send_signal(key, libc::SIGKILL)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = key;
+        Err(ProcessActionError::Unsupported)
+    }
+}
+
+pub fn set_process_nice(key: ProcessKey, nice: i32) -> Result<(), ProcessActionError> {
+    #[cfg(target_os = "linux")]
+    {
+        linux::set_priority(key, nice)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (key, nice);
+        Err(ProcessActionError::Unsupported)
+    }
+}

@@ -31,6 +31,12 @@ export global I18n {
     in-out property <string> proc-high-cpu;
     in-out property <string> proc-high-ram;
     in-out property <string> proc-own;
+    in-out property <string> proc-hide-kernel;
+    in-out property <string> proc-terminate;
+    in-out property <string> proc-kill;
+    in-out property <string> proc-kill-confirm;
+    in-out property <string> proc-cancel;
+    in-out property <string> proc-nice;
     in-out property <string> proc-sort-name;
     in-out property <string> proc-ascending;
     in-out property <string> proc-descending;
@@ -155,6 +161,12 @@ export global I18n {
     in-out property <string> cc-open-studio;
     in-out property <string> cc-open-settings;
     in-out property <string> cc-open-diagnostics;
+    in-out property <string> bench-title: "Disk & RAM Benchmarks";
+    in-out property <string> bench-disk-run: "Run Disk Benchmark";
+    in-out property <string> bench-ram-run: "Run RAM Benchmark";
+    in-out property <string> bench-cancel: "Cancel";
+    in-out property <string> bench-mount: "Mountpoint";
+    in-out property <string> bench-size: "Size";
     in-out property <string> cc-sensors-note;
     in-out property <string> cc-android-limits;
     in-out property <string> cc-network-permission;
@@ -258,6 +270,17 @@ export global I18n {
     in-out property <string> gpu-power-draw: "Power Draw";
     in-out property <string> gpu-power-limit: "Power Limit";
     in-out property <string> gpu-fan-speed: "Fan Speed";
+    in-out property <string> gpu-tuning-title: "Tuning / OC (voltixd)";
+    in-out property <string> gpu-tuning-apply: "Apply";
+    in-out property <string> gpu-tuning-reset: "Reset defaults";
+    in-out property <string> gpu-tuning-save: "Save profile";
+    in-out property <string> gpu-tuning-connect: "Start voltixd (pkexec)";
+    in-out property <string> gpu-tuning-auto-uv: "Auto-UV (-10 mV)";
+    in-out property <string> gpu-tuning-auto-oc: "Auto-OC (+15 MHz)";
+    in-out property <string> gpu-tuning-fan-curve: "Custom fan curve";
+    in-out property <string> gpu-tuning-core-offset: "Core offset (MHz)";
+    in-out property <string> gpu-tuning-mem-offset: "Memory offset (MHz)";
+    in-out property <string> gpu-tuning-voltage-offset: "Voltage offset (mV)";
     in-out property <string> gpu-history-title: "GPU Utilization (60s)";
 
     in-out property <string> mem-total: "Total RAM";

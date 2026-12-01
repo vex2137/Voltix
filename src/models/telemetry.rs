@@ -65,11 +65,14 @@ pub struct GpuTelemetry {
     pub vram_free_bytes: MetricValue<u64>,
     pub vram_utilization_percent: MetricValue<f64>,
     pub temperature_celsius: MetricValue<f64>,
+    pub hotspot_temperature_celsius: MetricValue<f64>,
     pub core_clock_mhz: MetricValue<u32>,
     pub memory_clock_mhz: MetricValue<u32>,
     pub power_draw_watts: MetricValue<f64>,
     pub power_limit_watts: MetricValue<f64>,
+    pub fan_rpm: MetricValue<u32>,
     pub fan_speed_percent: MetricValue<u32>,
+    pub pcie_link: MetricValue<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]

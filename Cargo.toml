@@ -15,6 +15,10 @@ crate-type = ["cdylib", "rlib"]
 name = "voltix"
 path = "src/main.rs"
 
+[[bin]]
+name = "voltixd"
+path = "src/bin/voltixd.rs"
+
 [dependencies]
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = "1.0"

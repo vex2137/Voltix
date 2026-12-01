@@ -52,6 +52,10 @@ impl MonitoringEngine {
         self.extended = extended::ExtendedMonitor::default();
     }
 
+    pub fn invalidate_processes(&mut self) {
+        self.extended.invalidate_processes();
+    }
+
     pub fn collect_snapshot(&mut self) -> TelemetrySnapshot {
         let sampled_at = Instant::now();
         TelemetrySnapshot {
