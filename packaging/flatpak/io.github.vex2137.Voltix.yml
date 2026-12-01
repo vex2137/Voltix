@@ -1,6 +1,6 @@
 id: io.github.vex2137.Voltix
 runtime: org.freedesktop.Platform
-runtime-version: '24.08'
+runtime-version: '25.08'
 sdk: org.freedesktop.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
@@ -26,9 +26,12 @@ modules:
     buildsystem: simple
     build-commands:
       - |
+        rustc --version
+        cargo --version
         mkdir -p "${CARGO_HOME}"
         if [ -f .flatpak-cargo-config.toml ] && [ -d vendor ]; then
-          cp .flatpak-cargo-config.toml "${CARGO_HOME}/config.toml"
+          mkdir -p .cargo
+          cp .flatpak-cargo-config.toml .cargo/config.toml
           cargo build --release --bin voltix --frozen --offline
         else
           cargo build --release --bin voltix --locked

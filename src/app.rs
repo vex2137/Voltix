@@ -215,7 +215,7 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             .as_ref()
             .and_then(|p| p.parent())
             .map(|p| p.display().to_string())
-            .unwrap_or_else(|| "/tmp".into())
+            .unwrap_or_else(|| std::env::temp_dir().display().to_string())
             .into(),
     );
     let caps = crate::platform::PlatformCapabilities::current();

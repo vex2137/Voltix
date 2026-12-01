@@ -29,6 +29,7 @@ jobs:
 
   linux-build-and-appimage:
     if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
       github.ref_name != 'feat/alpha4-performance-ui' ||
       (github.event_name != 'workflow_dispatch' &&
        !(github.event_name == 'push' && contains(github.event.head_commit.message, '[alpha4-apk]')))
@@ -99,8 +100,14 @@ jobs:
         run: desktop-file-validate packaging/linux/voltix.desktop
 
       - name: Package Linux AppImage
+        id: appimage_pkg
         run: |
           umask 022
+          VERSION="$(awk -F '"' '/^version = / { print $2; exit }' Cargo.toml)"
+          APPIMAGE_NAME="Voltix-${VERSION}-x86_64.AppImage"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "appimage_name=$APPIMAGE_NAME" >> "$GITHUB_OUTPUT"
+
           mkdir -p AppDir/usr/share/icons/hicolor/256x256/apps
           mkdir -p AppDir/usr/share/icons/hicolor/scalable/apps
           mkdir -p AppDir/usr/share/licenses/voltix
@@ -124,7 +131,7 @@ jobs:
 
           ARCH=x86_64 \
           APPIMAGE_EXTRACT_AND_RUN=1 \
-            OUTPUT="Voltix-Alpha4-test-x86_64.AppImage" \
+            OUTPUT="$APPIMAGE_NAME" \
             ./linuxdeploy-x86_64.AppImage \
             --appdir AppDir \
             --executable target/release/voltix \
@@ -138,10 +145,10 @@ jobs:
           test -s AppDir/voltix.png
           test "$(readlink AppDir/.DirIcon)" = voltix.png
           cmp assets/icons/voltix.svg AppDir/usr/share/icons/hicolor/scalable/apps/voltix.svg
-          chmod +x Voltix-Alpha4-test-x86_64.AppImage
-          ls -lh Voltix-Alpha4-test-x86_64.AppImage
-          file Voltix-Alpha4-test-x86_64.AppImage
-          ./Voltix-Alpha4-test-x86_64.AppImage --appimage-extract
+          chmod +x "$APPIMAGE_NAME"
+          ls -lh "$APPIMAGE_NAME"
+          file "$APPIMAGE_NAME"
+          ./"$APPIMAGE_NAME" --appimage-extract
           desktop-file-validate squashfs-root/voltix.desktop
           cmp AppDir/voltix.png squashfs-root/voltix.png
           cmp assets/icons/voltix.svg squashfs-root/usr/share/icons/hicolor/scalable/apps/voltix.svg
@@ -150,10 +157,12 @@ jobs:
           test -x squashfs-root/usr/bin/xclip
 
       - name: Verify AppImage launch in virtual display
+        env:
+          APPIMAGE_NAME: ${{ steps.appimage_pkg.outputs.appimage_name }}
         run: |
           set +e
           APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1 \
-            timeout 5s xvfb-run -a ./Voltix-Alpha4-test-x86_64.AppImage
+            timeout 5s xvfb-run -a "./$APPIMAGE_NAME"
           code=$?
           set -e
           echo "Xvfb launch exit code: $code"
@@ -163,68 +172,77 @@ jobs:
           fi
 
       - name: Verify explicit OpenGL renderer override
+        env:
+          APPIMAGE_NAME: ${{ steps.appimage_pkg.outputs.appimage_name }}
         run: |
           set +e
           SLINT_BACKEND=winit-femtovg APPIMAGE_EXTRACT_AND_RUN=1 LIBGL_ALWAYS_SOFTWARE=1 \
-            timeout 5s xvfb-run -a ./Voltix-Alpha4-test-x86_64.AppImage
+            timeout 5s xvfb-run -a "./$APPIMAGE_NAME"
           code=$?
           set -e
           if [ "$code" -ne 124 ] && [ "$code" -ne 0 ]; then
             exit "$code"
           fi
 
-      - name: Upload Voltix Linux executable
+      - name: Upload Voltix Linux executables
         uses: actions/upload-artifact@v4
         with:
           name: voltix-linux-x86_64
-          path: target/release/voltix
+          path: |
+            target/release/voltix
+            target/release/voltixd
           if-no-files-found: error
           retention-days: 14
 
-      - name: Record test-build checksum and source
+      - name: Record AppImage checksum and build info
+        env:
+          APPIMAGE_NAME: ${{ steps.appimage_pkg.outputs.appimage_name }}
+          VERSION: ${{ steps.appimage_pkg.outputs.version }}
         run: |
-          sha256sum Voltix-Alpha4-test-x86_64.AppImage > SHA256SUMS
-          echo "::notice title=AppImage SHA-256::$(cat SHA256SUMS)"
+          sha256sum "$APPIMAGE_NAME" > SHA256SUMS-appimage.txt
+          echo "::notice title=AppImage SHA-256::$(cat SHA256SUMS-appimage.txt)"
           {
-            echo "Voltix Alpha 4 pre-release test build"
+            echo "Voltix $VERSION Linux x86_64 AppImage build"
             echo "Source: $(git rev-parse HEAD)"
             echo "Cargo profile: release"
             cargo pkgid --offline
             rustc --version
           } > BUILD-INFO.txt
 
-      - name: Upload Voltix Alpha 4 test AppImage
+      - name: Upload Voltix Linux AppImage
         id: appimage
         uses: actions/upload-artifact@v4
         with:
-          name: voltix-alpha4-test-linux-x86_64
+          name: voltix-linux-appimage
           path: |
-            Voltix-Alpha4-test-x86_64.AppImage
-            SHA256SUMS
+            ${{ steps.appimage_pkg.outputs.appimage_name }}
+            SHA256SUMS-appimage.txt
             BUILD-INFO.txt
           if-no-files-found: error
           retention-days: 14
 
-      - name: Link downloadable test artifact
+      - name: Link downloadable AppImage artifact
         env:
           ARTIFACT_URL: ${{ steps.appimage.outputs.artifact-url }}
+          VERSION: ${{ steps.appimage_pkg.outputs.version }}
         run: |
           echo "::notice title=Download Linux AppImage::$ARTIFACT_URL"
           {
-            echo "### Voltix Alpha 4 pre-release test build"
+            echo "### Voltix $VERSION Linux x86_64 AppImage"
             echo "[Download AppImage, checksum and source information]($ARTIFACT_URL)"
             echo '```text'
-            cat SHA256SUMS
+            cat SHA256SUMS-appimage.txt
             echo '```'
             echo "Wayland and MangoHud gameplay integration are not verified by this workflow."
           } >> "$GITHUB_STEP_SUMMARY"
 
   android-arm64-apk:
     if: >-
-      !(github.event_name == 'push' && contains(github.event.head_commit.message, '[linux-ui]')) &&
-      (github.ref_name != 'feat/alpha4-performance-ui' ||
-       (github.event_name != 'workflow_dispatch' &&
-        !(github.event_name == 'push' && contains(github.event.head_commit.message, '[alpha4-apk]'))))
+      startsWith(github.ref, 'refs/tags/v') ||
+      (!(github.event_name == 'push' && contains(github.event.head_commit.message, '[linux-ui]')) &&
+       (github.ref_name != 'feat/alpha4-performance-ui' ||
+        (github.event_name != 'workflow_dispatch' &&
+         !(github.event_name == 'push' && contains(github.event.head_commit.message, '[alpha4-apk]')))))
     name: Android ARM64-v8a (API 26+ APK)
     runs-on: ubuntu-latest
 
@@ -304,6 +322,8 @@ jobs:
           VOLTIX_KEY_ALIAS: ${{ secrets.VOLTIX_KEY_ALIAS }}
           VOLTIX_KEY_PASSWORD: ${{ secrets.VOLTIX_KEY_PASSWORD }}
         run: |
+          VERSION="$(awk -F '"' '/^version = / { print $2; exit }' Cargo.toml)"
+          VERSION_CODE="$(awk -F '=' '/versionCode[[:space:]]*=/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' android/app/build.gradle.kts)"
           configured=0
           for name in VOLTIX_KEYSTORE_BASE64 VOLTIX_KEYSTORE_PASSWORD VOLTIX_KEY_ALIAS VOLTIX_KEY_PASSWORD; do
             if [ -n "${!name}" ]; then configured=$((configured + 1)); fi
@@ -318,21 +338,21 @@ jobs:
             printf '%s' "$VOLTIX_KEYSTORE_BASE64" | base64 -d > "$VOLTIX_KEYSTORE_PATH"
             chmod 600 "$VOLTIX_KEYSTORE_PATH"
             gradle -p android assembleRelease --no-daemon
-            apk_name=Voltix-0.1.0-alpha.4-arm64.apk
+            apk_name="Voltix-${VERSION}-arm64.apk"
             cp android/app/build/outputs/apk/release/app-release.apk "$apk_name"
           else
             echo "Android signing secrets not configured; falling back to debug APK build."
             gradle -p android assembleDebug --no-daemon
-            apk_name=Voltix-0.1.0-alpha.4-arm64-debug.apk
+            apk_name="Voltix-${VERSION}-arm64-debug.apk"
             cp android/app/build/outputs/apk/debug/app-debug.apk "$apk_name"
           fi
           echo "path=$apk_name" >> "$GITHUB_OUTPUT"
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk_name"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk_name" | grep "package: name='com.voltix.monitor' versionCode='11'"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk_name" | grep "package: name='com.voltix.monitor' versionCode='${VERSION_CODE}'"
           unzip -l "$apk_name" | grep "lib/arm64-v8a/libvoltix.so"
           unzip -l "$apk_name" | grep 'classes.dex'
-          sha256sum "$apk_name" > SHA256SUMS-android
-          echo "::notice title=Android APK SHA-256::$(cat SHA256SUMS-android)"
+          sha256sum "$apk_name" > SHA256SUMS-android.txt
+          echo "::notice title=Android APK SHA-256::$(cat SHA256SUMS-android.txt)"
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm" -D android/app/src/main/jniLibs/arm64-v8a/libvoltix.so > android-symbols.txt
           for symbol in nativeSnapshot nativeCommand nativePollingInterval nativeExportJson; do
             grep "Java_com_voltix_monitor_VoltixActivity_$symbol" android-symbols.txt
@@ -344,12 +364,13 @@ jobs:
           name: voltix-android-arm64-apk
           path: |
             ${{ steps.apk.outputs.path }}
-            SHA256SUMS-android
+            SHA256SUMS-android.txt
           if-no-files-found: error
           retention-days: 14
 
   windows-build-and-zip:
     if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
       github.ref_name != 'feat/alpha4-performance-ui' ||
       (github.event_name != 'workflow_dispatch' &&
        !(github.event_name == 'push' && contains(github.event.head_commit.message, '[alpha4-apk]')))
@@ -381,6 +402,7 @@ jobs:
         run: cargo build --locked --release --bin voltix
 
       - name: Package Windows ZIP archive
+        id: win_pkg
         shell: pwsh
         run: |
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
@@ -391,11 +413,11 @@ jobs:
           Copy-Item LICENSE "$stage\LICENSE"
           Copy-Item README.md "$stage\README.md"
           Compress-Archive -Path "$stage\*" -DestinationPath $zipName -Force
+          if (-not (Test-Path $zipName)) { throw "Failed to create $zipName" }
           $hash = (Get-FileHash -Algorithm SHA256 -Path $zipName).Hash.ToLower()
           "$hash  $zipName" | Out-File -FilePath SHA256SUMS-windows.txt -Encoding ascii
           Write-Host "Packaged $zipName ($hash)"
-          echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
-        id: win_pkg
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "zip_name=$zipName" -Encoding utf8
 
       - name: Upload Voltix Windows ZIP
         uses: actions/upload-artifact@v4
@@ -409,6 +431,7 @@ jobs:
 
   linux-flatpak:
     if: >-
+      startsWith(github.ref, 'refs/tags/v') ||
       github.ref_name != 'feat/alpha4-performance-ui' ||
       (github.event_name != 'workflow_dispatch' &&
        !(github.event_name == 'push' && contains(github.event.head_commit.message, '[alpha4-apk]')))
@@ -433,13 +456,13 @@ jobs:
           desktop-file-validate packaging/flatpak/io.github.vex2137.Voltix.desktop
           appstreamcli validate --no-net packaging/flatpak/io.github.vex2137.Voltix.metainfo.xml
 
-      - name: Install Freedesktop runtime, SDK, and Rust extension
+      - name: Install Freedesktop 25.08 runtime, SDK, and Rust extension
         run: |
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y flathub \
-            org.freedesktop.Platform//24.08 \
-            org.freedesktop.Sdk//24.08 \
-            org.freedesktop.Sdk.Extension.rust-stable//24.08
+            org.freedesktop.Platform//25.08 \
+            org.freedesktop.Sdk//25.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//25.08
 
       - name: Install stable Rust toolchain for vendoring
         uses: dtolnay/rust-toolchain@stable
@@ -456,6 +479,7 @@ jobs:
             packaging/flatpak/io.github.vex2137.Voltix.yml
           flatpak build-bundle flatpak-repo "$BUNDLE" io.github.vex2137.Voltix \
             --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          test -s "$BUNDLE"
           sha256sum "$BUNDLE" > SHA256SUMS-flatpak.txt
           ls -lh "$BUNDLE"
           echo "bundle=$BUNDLE" >> "$GITHUB_OUTPUT"
@@ -483,23 +507,36 @@ jobs:
       contents: write
 
     steps:
-      - name: Download all release artifacts
+      - name: Download release artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
 
-      - name: List release assets
-        run: ls -lh release-assets
+      - name: Consolidate checksums and verify release assets
+        run: |
+          shopt -s nullglob
+          cat release-assets/SHA256SUMS-*.txt | sort -k2 > release-assets/SHA256SUMS.txt
+          for pattern in "*.AppImage" "*.flatpak" "*.zip" "*.apk"; do
+            matches=(release-assets/$pattern)
+            if [ "${#matches[@]}" -eq 0 ]; then
+              echo "Missing expected release artifact matching $pattern"
+              ls -la release-assets
+              exit 1
+            fi
+          done
+          ls -lh release-assets
+          cat release-assets/SHA256SUMS.txt
 
       - name: Attach artifacts to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             release-assets/*.AppImage
             release-assets/*.flatpak
             release-assets/*.zip
             release-assets/*.apk
-            release-assets/SHA256SUMS*
+            release-assets/SHA256SUMS.txt
