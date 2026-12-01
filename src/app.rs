@@ -1161,9 +1161,11 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
 
                 let cancel_bg = cancel.clone();
                 let weak_bg = weak.clone();
-                let mut cfg = crate::benchmarks::RamBenchmarkConfig::default();
-                cfg.requested_mib = size_from_idx(size_idx);
-                cfg.available_ram_bytes = avail_ram;
+                let cfg = crate::benchmarks::RamBenchmarkConfig {
+                    requested_mib: size_from_idx(size_idx),
+                    available_ram_bytes: avail_ram,
+                    ..Default::default()
+                };
 
                 thread::spawn(move || {
                     let result = crate::benchmarks::run_ram_benchmark(&cfg, &cancel_bg, |prog| {

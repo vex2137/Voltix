@@ -44,7 +44,7 @@ unsafe impl Sync for AlignedBuffer {}
 impl AlignedBuffer {
     pub fn new(size: usize, align: usize) -> Result<Self, BenchmarkError> {
         let align = align.max(8);
-        if size == 0 || !align.is_power_of_two() || size % align != 0 {
+        if size == 0 || !align.is_power_of_two() || !size.is_multiple_of(align) {
             return Err(BenchmarkError::InvalidConfig(format!(
                 "Buffer size {size} must be a non-zero multiple of alignment {align}"
             )));
@@ -286,7 +286,7 @@ where
         file.write_all(buf_4k.as_slice())
             .map_err(|e| BenchmarkError::Io(format!("Rand 4K write failed: {e}")))?;
         rw_ops += 1;
-        if rw_ops % 256 == 0 {
+        if rw_ops.is_multiple_of(256) {
             let frac = (t_rw.elapsed().as_secs_f32() / burst.as_secs_f32()).clamp(0.0, 1.0);
             on_progress(BenchmarkProgress {
                 percent: 50.0 + frac * 25.0,
@@ -321,7 +321,7 @@ where
             .map_err(|e| BenchmarkError::Io(format!("Rand 4K read failed: {e}")))?;
         rr_acc = rr_acc.wrapping_add(buf_4k.as_slice()[0] as u64);
         rr_ops += 1;
-        if rr_ops % 256 == 0 {
+        if rr_ops.is_multiple_of(256) {
             let frac = (t_rr.elapsed().as_secs_f32() / burst.as_secs_f32()).clamp(0.0, 1.0);
             on_progress(BenchmarkProgress {
                 percent: 75.0 + frac * 24.0,
@@ -548,7 +548,7 @@ where
     let mut cursor = 0usize;
     let mut step = 0usize;
     while step < hops {
-        if step % 65_536 == 0 && cancel.load(Ordering::Relaxed) {
+        if step.is_multiple_of(65_536) && cancel.load(Ordering::Relaxed) {
             return Err(BenchmarkError::Cancelled);
         }
         // Unroll 8 dependent loads to reduce loop counter overhead while keeping serial dependency.

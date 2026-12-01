@@ -147,7 +147,7 @@ impl BenchmarkRunner for DefaultBenchmarkRunner {
         cancel: &AtomicBool,
         on_progress: &mut dyn FnMut(BenchmarkProgress),
     ) -> Result<DiskBenchmarkResult, BenchmarkError> {
-        run_disk_benchmark(config, cancel, |p| on_progress(p))
+        run_disk_benchmark(config, cancel, on_progress)
     }
 
     fn run_ram(
@@ -156,7 +156,7 @@ impl BenchmarkRunner for DefaultBenchmarkRunner {
         cancel: &AtomicBool,
         on_progress: &mut dyn FnMut(BenchmarkProgress),
     ) -> Result<RamBenchmarkResult, BenchmarkError> {
-        run_ram_benchmark(config, cancel, |p| on_progress(p))
+        run_ram_benchmark(config, cancel, on_progress)
     }
 }
 

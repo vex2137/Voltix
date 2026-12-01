@@ -839,6 +839,10 @@ impl crate::platform::GpuProvider for AndroidGpuProvider {
     }
 }
 
+fn read_android_cpu_temperature() -> MetricValue<f64> {
+    android_cpu_temperature().0
+}
+
 /// Trait adapter exposing Android `/sys/class/thermal/thermal_zone*` sensors via `SensorProvider`.
 #[derive(Default)]
 pub struct AndroidSensorProvider;
