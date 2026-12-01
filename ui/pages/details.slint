@@ -1,0 +1,105 @@
+import { ScrollView, Button, ComboBox } from "std-widgets.slint";
+import { Theme } from "../themes/theme.slint";
+import { I18n } from "../i18n/strings.slint";
+import { ControlRow } from "../models.slint";
+import { Card, ProgressBar, SectionTitle } from "../components/common.slint";
+import { CompactMetricRows } from "../components/compact-metric-rows.slint";
+import { TelemetryGrid } from "../components/telemetry-grid.slint";
+import { TelemetryRows } from "../components/telemetry-rows.slint";
+import { HistoryPanel } from "../components/history-panel.slint";
+export component DetailsPage inherits Rectangle {
+    in property <length> left-inset;
+    in property <length> right-inset;
+    in property <string> title;
+    in property <string> note;
+    in property <[ControlRow]> rows;
+    in property <bool> show-history;
+    in property <bool> show-benchmarks;
+    in property <bool> battery;
+    in property <bool> android-settings;
+    in property <[string]> bench-mounts;
+    in-out property <int> bench-mount-index: 0;
+    in-out property <int> bench-size-index: 1;
+    in property <bool> bench-running: false;
+    in property <float> bench-progress: 0;
+    in property <string> bench-status;
+    in property <[ControlRow]> bench-results;
+    callback open-app-settings();
+    callback run-disk-benchmark(int, int);
+    callback run-ram-benchmark(int);
+    callback cancel-benchmark();
+    in-out property <int> history-source;
+    in-out property <int> history-range;
+    in property <string> history-line;
+    in property <string> history-area;
+    in property <bool> history-data;
+    in property <string> history-current;
+    in property <string> history-max;
+    in property <string> history-min;
+    ScrollView {
+        width: 100%; height: 100%;
+        VerticalLayout {
+            width: max(0px, root.width - 14px); padding: 16px; padding-left: 16px + root.left-inset; padding-right: 16px + root.right-inset; spacing: 12px; alignment: start;
+            SectionTitle { text: root.title; }
+            if !root.battery : Text { text: root.note; color: Theme.text-secondary; wrap: word-wrap; }
+            if root.android-settings : Button { text: I18n.cc-app-settings; clicked => { root.open-app-settings(); } }
+            if root.battery && root.rows.length > 0 : VerticalLayout {
+                alignment: start; spacing: 8px;
+                for group[index] in [I18n.hotfix-battery-status,I18n.hotfix-battery-measurements,I18n.hotfix-battery-condition] : Card {
+                    vertical-stretch: 0;
+                    VerticalLayout { padding: 10px; spacing: 4px; alignment: start;
+                        SectionTitle { text: group; }
+                        CompactMetricRows { rows: root.rows; start-index: [0,3,7][index]; end-index: [3,7,9][index]; }
+                    }
+                }
+            }
+            if !root.battery || root.rows.length == 0 : Card { VerticalLayout { padding: 14px; if root.rows.length == 0 : Text { text: I18n.cc-sample-wait; color: Theme.text-muted; wrap: word-wrap; } if root.show-history : TelemetryGrid { max-columns: 2; rows: root.rows; } if !root.show-history : TelemetryRows { rows: root.rows; } } }
+            if root.show-history : HistoryPanel {
+                source <=> root.history-source; range <=> root.history-range;
+                line: root.history-line; area: root.history-area; has-data: root.history-data;
+                current: root.history-current; maximum: root.history-max; minimum: root.history-min;
+            }
+            if root.show-benchmarks : Card {
+                VerticalLayout {
+                    padding: 14px; spacing: 10px;
+                    SectionTitle { text: I18n.bench-title; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: I18n.bench-mount + ":"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+                        ComboBox { model: root.bench-mounts; current-index <=> root.bench-mount-index; enabled: !root.bench-running; horizontal-stretch: 1; min-width: 120px; }
+                        Text { text: I18n.bench-size + ":"; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
+                        ComboBox { model: ["256 MiB", "512 MiB", "1 GiB"]; current-index <=> root.bench-size-index; enabled: !root.bench-running; width: 110px; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Button {
+                            text: I18n.bench-disk-run;
+                            primary: true;
+                            enabled: !root.bench-running && root.bench-mounts.length > 0;
+                            clicked => { root.run-disk-benchmark(root.bench-mount-index, root.bench-size-index); }
+                        }
+                        Button {
+                            text: I18n.bench-ram-run;
+                            enabled: !root.bench-running;
+                            clicked => { root.run-ram-benchmark(root.bench-size-index); }
+                        }
+                        if root.bench-running : Button {
+                            text: I18n.bench-cancel;
+                            clicked => { root.cancel-benchmark(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    if root.bench-running || root.bench-progress > 0 : VerticalLayout {
+                        spacing: 4px;
+                        ProgressBar { value: root.bench-progress; bar-color: Theme.accent; available: true; }
+                        if root.bench-status != "" : Text { text: root.bench-status; font-size: 11px; color: Theme.text-secondary; wrap: word-wrap; }
+                    }
+                    if !root.bench-running && root.bench-progress == 0 && root.bench-status != "" : Text {
+                        text: root.bench-status; font-size: 11px; color: Theme.accent-amber; wrap: word-wrap;
+                    }
+                    if root.bench-results.length > 0 : TelemetryRows { rows: root.bench-results; }
+                }
+            }
+        }
+    }
+}

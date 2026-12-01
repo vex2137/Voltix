@@ -14,6 +14,8 @@ export component TelemetryChart inherits Card {
     in property <string> y-max-label: "100%";
     in property <string> y-mid-label: "50%";
     in property <string> y-min-label: "0%";
+    in property <string> start-label: I18n.chart-60s;
+    in property <string> middle-label: I18n.chart-30s;
     in property <bool> compact: false;
 
     min-height: root.compact ? 184px : 210px;
@@ -38,8 +40,9 @@ export component TelemetryChart inherits Card {
             Text {
                 text: root.current-value-text;
                 color: root.has-data ? root.line-color : Theme.text-muted;
+                font-family: root.has-data ? "monospace" : "";
                 font-size: 13px;
-                font-weight: 700;
+                font-weight: 600;
                 vertical-alignment: center;
             }
         }
@@ -83,10 +86,10 @@ export component TelemetryChart inherits Card {
                 border-color: Theme.border-subtle;
                 clip: true;
 
-                // Grid lines at 0%, 25%, 50%, 75%, 100%
-                Rectangle { y: parent.height * 0.25; width: 100%; height: 1px; background: Theme.chart-grid; }
-                Rectangle { y: parent.height * 0.50; width: 100%; height: 1px; background: Theme.chart-grid; }
-                Rectangle { y: parent.height * 0.75; width: 100%; height: 1px; background: Theme.chart-grid; }
+                // Grid lines aligned to physical integer pixels to avoid fractional-scale blur
+                Rectangle { y: Math.round((parent.height / 1px) * 0.25) * 1px; width: 100%; height: 1px; background: Theme.chart-grid; }
+                Rectangle { y: Math.round((parent.height / 1px) * 0.50) * 1px; width: 100%; height: 1px; background: Theme.chart-grid; }
+                Rectangle { y: Math.round((parent.height / 1px) * 0.75) * 1px; width: 100%; height: 1px; background: Theme.chart-grid; }
 
                 if root.has-data : Path {
                     width: 100%;
@@ -109,16 +112,20 @@ export component TelemetryChart inherits Card {
                     viewbox-height: 140;
                     fill: transparent;
                     stroke: root.line-color;
-                    stroke-width: root.compact ? 1.75px : 2px;
+                    stroke-width: 2px;
                     commands: root.line-commands;
                 }
 
                 if !root.has-data : Text {
+                    x: 8px;
+                    width: max(0px, parent.width - 16px);
+                    height: 100%;
                     text: root.empty-text;
                     color: Theme.text-muted;
                     font-size: 12px;
                     horizontal-alignment: center;
                     vertical-alignment: center;
+                    wrap: word-wrap;
                 }
             }
         }
@@ -128,8 +135,8 @@ export component TelemetryChart inherits Card {
             padding-left: 42px;
             alignment: space-between;
 
-            Text { text: I18n.chart-60s; color: Theme.text-muted; font-size: 10px; }
-            Text { text: I18n.chart-30s; color: Theme.text-muted; font-size: 10px; }
+            Text { text: root.start-label; color: Theme.text-muted; font-size: 10px; }
+            Text { text: root.middle-label; color: Theme.text-muted; font-size: 10px; }
             Text { text: I18n.chart-now; color: Theme.text-muted; font-size: 10px; }
         }
     }

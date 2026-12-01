@@ -1,3 +1,4 @@
+import { Button } from "std-widgets.slint";
 import { Theme } from "../themes/theme.slint";
 
 export component Card inherits Rectangle {
@@ -8,6 +9,7 @@ export component Card inherits Rectangle {
 }
 
 export component SectionTitle inherits Text {
+    wrap: word-wrap;
     color: Theme.text-primary;
     font-size: 14px;
     font-weight: 600;
@@ -18,8 +20,8 @@ export component ProgressBar inherits Rectangle {
     in property <color> bar-color: Theme.accent;
     in property <bool> available: true;
 
-    height: 7px;
-    border-radius: 4px;
+    height: 6px;
+    border-radius: 3px;
     background: Theme.track-bg;
     clip: true;
 
@@ -27,13 +29,116 @@ export component ProgressBar inherits Rectangle {
         x: 0px;
         y: 0px;
         height: parent.height;
-        width: root.available ? parent.width * clamp(root.value / 100.0, 0.0, 1.0) : 0px;
-        border-radius: 4px;
+        width: root.available ? Math.round((parent.width / 1px) * clamp(root.value / 100.0, 0.0, 1.0)) * 1px : 0px;
+        border-radius: 3px;
         background: root.bar-color;
     }
 }
 
+export component DashboardActionButton inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> emphasized: false;
+    callback clicked();
+
+    min-width: 0px;
+    preferred-width: 0px;
+    horizontal-stretch: 1;
+    height: 44px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: focus.has-focus || pointer.has-hover
+        ? Theme.accent
+        : (root.emphasized ? Theme.accent.with-alpha(0.55) : Theme.border-subtle);
+    background: pointer.pressed
+        ? Theme.bg-app
+        : (pointer.has-hover
+            ? Theme.bg-hover
+            : (root.emphasized ? Theme.accent-soft : Theme.bg-elevated));
+    animate border-color { duration: 120ms; }
+    animate background { duration: 120ms; }
+
+    accessible-role: button;
+    accessible-label: root.label;
+    forward-focus: focus;
+
+    focus := FocusScope {
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    // Subtle inset press feedback without causing subpixel blur on borders.
+    HorizontalLayout {
+        x: pointer.pressed ? 1px : 0px;
+        y: pointer.pressed ? 1px : 0px;
+        width: parent.width - (pointer.pressed ? 2px : 0px);
+        height: parent.height - (pointer.pressed ? 2px : 0px);
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            y: Math.round((parent.height - self.height) / 2px) * 1px;
+            border-radius: 6px;
+            background: pointer.has-hover || root.emphasized ? Theme.accent-soft : Theme.bg-app.with-alpha(0.55);
+
+            Image {
+                x: 4px;
+                y: 4px;
+                width: 20px;
+                height: 20px;
+                source: root.icon;
+                image-fit: contain;
+                colorize: pointer.has-hover || root.emphasized ? Theme.accent : Theme.text-secondary;
+            }
+        }
+
+        Text {
+            text: root.label;
+            color: Theme.text-primary;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 0px;
+        }
+
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            y: Math.round((parent.height - self.height) / 2px) * 1px;
+
+            Image {
+                x: 0px;
+                y: 0px;
+                width: 16px;
+                height: 16px;
+                source: @image-url("../../assets/icons/desktop/chevron.svg");
+                image-fit: contain;
+                colorize: pointer.has-hover ? Theme.accent : Theme.text-muted;
+            }
+        }
+    }
+
+    pointer := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            focus.focus();
+            root.clicked();
+        }
+    }
+}
+
 export component SummaryCard inherits Card {
+    min-width: 0px;
     in property <string> label;
     in property <string> primary-value;
     in property <string> secondary-value: "";
@@ -44,13 +149,13 @@ export component SummaryCard inherits Card {
     in property <bool> compact: false;
 
     VerticalLayout {
-        padding: root.compact ? 12px : 14px;
+        padding: Theme.interface-mode == 1 ? 8px : (root.compact ? 12px : 16px);
         spacing: root.compact ? 5px : 7px;
 
         Text {
             text: root.label;
             color: Theme.text-secondary;
-            font-size: root.compact ? 11.5px : 12px;
+            font-size: root.compact ? 11px : 12px;
             font-weight: 500;
             wrap: word-wrap;
         }
@@ -58,14 +163,15 @@ export component SummaryCard inherits Card {
         Text {
             text: root.primary-value;
             color: root.status == 0 ? Theme.text-primary : (root.status == 3 ? Theme.accent-amber : Theme.text-muted);
-            font-size: root.status == 0 ? (root.compact ? 18px : 20px) : 13px;
-            font-weight: 700;
+            font-family: root.status == 0 ? "monospace" : "";
+            font-size: root.status == 0 ? (Theme.interface-mode == 2 ? 28px : (root.compact ? 18px : 22px)) : 13px;
+            font-weight: 600;
             wrap: word-wrap;
         }
 
         if root.show-progress && root.status == 0 : ProgressBar {
             value: root.progress;
-            bar-color: root.progress > 92.0 ? Theme.accent-red : (root.progress > 80.0 ? Theme.accent-amber : root.accent-color);
+            bar-color: root.accent-color;
             available: true;
         }
 
@@ -85,7 +191,7 @@ export component KeyValueRow inherits Rectangle {
     in property <bool> show-divider: true;
     in property <bool> compact: false;
 
-    min-height: 36px;
+    min-height: root.compact ? 64px : (Theme.interface-mode == 1 ? 28px : 36px);
 
     VerticalLayout {
         if !root.compact : HorizontalLayout {
@@ -98,7 +204,8 @@ export component KeyValueRow inherits Rectangle {
                 color: Theme.text-secondary;
                 font-size: 13px;
                 vertical-alignment: center;
-                horizontal-stretch: 1;
+                width: 42%;
+                max-width: 220px;
                 wrap: word-wrap;
             }
 
@@ -108,7 +215,8 @@ export component KeyValueRow inherits Rectangle {
                 font-size: 13px;
                 font-weight: root.status == 0 ? 600 : 500;
                 vertical-alignment: center;
-                horizontal-alignment: right;
+                horizontal-alignment: left;
+                horizontal-stretch: 1;
                 wrap: word-wrap;
             }
         }
@@ -121,7 +229,7 @@ export component KeyValueRow inherits Rectangle {
             if root.label != "" : Text {
                 text: root.label;
                 color: Theme.text-muted;
-                font-size: 11.5px;
+                font-size: 12px;
                 font-weight: 500;
                 wrap: word-wrap;
             }
@@ -158,14 +266,14 @@ export component DiagnosticNotice inherits Card {
 
         VerticalLayout {
             horizontal-stretch: 1;
-            padding: root.compact ? 12px : 14px;
+            padding: Theme.interface-mode == 1 ? 8px : (root.compact ? 12px : 16px);
             spacing: 4px;
 
             Text {
                 text: root.title;
                 color: Theme.text-primary;
-                font-size: 12.5px;
-                font-weight: 700;
+                font-size: 13px;
+                font-weight: 600;
                 wrap: word-wrap;
             }
 
@@ -179,33 +287,12 @@ export component DiagnosticNotice inherits Card {
     }
 }
 
-export component SegmentedOption inherits TouchArea {
+export component SegmentedOption inherits Button {
     in property <string> label;
     in property <bool> active: false;
     in property <bool> compact: false;
-
-    height: root.compact ? 42px : 32px;
-    mouse-cursor: pointer;
-
-    Rectangle {
-        border-radius: Theme.radius-sm;
-        background: root.active ? Theme.accent-soft : (root.has-hover ? Theme.bg-hover : Theme.bg-elevated);
-        border-width: 1px;
-        border-color: root.active ? Theme.accent : Theme.border-subtle;
-
-        HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            alignment: center;
-
-            Text {
-                text: root.label;
-                color: root.active ? Theme.accent : Theme.text-primary;
-                font-size: 12px;
-                font-weight: root.active ? 600 : 500;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-        }
-    }
+    text: root.label;
+    primary: root.active;
+    min-width: 0px;
+    height: root.compact ? 44px : 36px;
 }
