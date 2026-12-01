@@ -139,6 +139,30 @@ impl NvmlProvider {
                     .unwrap_or_else(|| map_nvml_error(&err)),
             };
 
+            let (power_limit_min_watts, power_limit_max_watts) = match device
+                .power_management_limit_constraints()
+            {
+                Ok(c) if c.max_limit > 0 => (
+                    MetricValue::Available(c.min_limit as f64 / 1000.0),
+                    MetricValue::Available(c.max_limit as f64 / 1000.0),
+                ),
+                _ => (
+                    read_hwmon_microwatts_opt(hwmon_dir.as_deref(), "power1_cap_min")
+                        .unwrap_or_else(|| {
+                            MetricValue::Unsupported("Power limit min not exposed by NVML".into())
+                        }),
+                    read_hwmon_microwatts_opt(hwmon_dir.as_deref(), "power1_cap_max")
+                        .unwrap_or_else(|| {
+                            MetricValue::Unsupported("Power limit max not exposed by NVML".into())
+                        }),
+                ),
+            };
+
+            let voltage_mv =
+                read_hwmon_u32_opt(hwmon_dir.as_deref(), "in0_input").unwrap_or_else(|| {
+                    MetricValue::Unsupported("GPU voltage not exposed by NVML".into())
+                });
+
             let fan_speed_percent = match device.fan_speed(0) {
                 Ok(pct) => MetricValue::Available(pct),
                 Err(err) => map_nvml_error(&err),
@@ -186,6 +210,9 @@ impl NvmlProvider {
                 memory_clock_mhz,
                 power_draw_watts,
                 power_limit_watts,
+                power_limit_min_watts,
+                power_limit_max_watts,
+                voltage_mv,
                 fan_rpm,
                 fan_speed_percent,
                 pcie_link,
@@ -303,10 +330,25 @@ fn read_hwmon_power_cap_fallback(hwmon_dir: Option<&Path>) -> Option<MetricValue
 }
 
 fn read_hwmon_fan_rpm_fallback(hwmon_dir: Option<&Path>) -> Option<MetricValue<u32>> {
-    let path = hwmon_dir?.join("fan1_input");
+    read_hwmon_u32_opt(hwmon_dir, "fan1_input")
+}
+
+fn read_hwmon_u32_opt(hwmon_dir: Option<&Path>, file: &str) -> Option<MetricValue<u32>> {
+    let path = hwmon_dir?.join(file);
     let raw = fs::read_to_string(path).ok()?;
-    let rpm = raw.trim().parse::<u32>().ok()?;
-    Some(MetricValue::Available(rpm))
+    let val = raw.trim().parse::<u32>().ok()?;
+    Some(MetricValue::Available(val))
+}
+
+fn read_hwmon_microwatts_opt(hwmon_dir: Option<&Path>, file: &str) -> Option<MetricValue<f64>> {
+    let path = hwmon_dir?.join(file);
+    if path.exists() {
+        let val = read_hwmon_microwatts_to_watts(&path);
+        if val.is_available() {
+            return Some(val);
+        }
+    }
+    None
 }
 
 fn map_nvml_error<T>(err: &NvmlError) -> MetricValue<T> {

@@ -58,6 +58,7 @@ struct SharedState {
     process_cache: crate::process_ui::ProcessUiCache,
     selected_process: Option<crate::monitoring::processes::ProcessKey>,
     force_process_refresh: bool,
+    tuning_gpu_id: Option<String>,
     control_gpu_id: Option<String>,
     control_histories: Vec<BoundedHistory>,
     control_chart_stamp: Option<(
@@ -82,6 +83,65 @@ fn prune_stale_gpu_histories(
             .back()
             .is_some_and(|last| now.saturating_duration_since(last.timestamp) <= retention)
     });
+}
+
+#[cfg(target_os = "linux")]
+fn format_tuning_rpc_error(
+    err: crate::gpu_tuning::client::RpcClientError,
+    loc: &Localizer,
+) -> String {
+    use crate::gpu_tuning::client::RpcClientError;
+    let sock = crate::gpu_tuning::DEFAULT_SOCKET_PATH;
+    match err {
+        RpcClientError::PermissionDenied(_) => loc.tr("gpu_tuning_eperm").replace("{socket}", sock),
+        RpcClientError::Unavailable(_) => {
+            loc.tr("gpu_tuning_unavailable").replace("{socket}", sock)
+        }
+        RpcClientError::Protocol(msg) => msg,
+    }
+}
+
+fn is_writable_dir(path: &std::path::Path) -> bool {
+    if !path.is_dir() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(c_path) = std::ffi::CString::new(path.to_string_lossy().as_bytes()) {
+            return unsafe { libc::access(c_path.as_ptr(), libc::W_OK) } == 0;
+        }
+        false
+    }
+    #[cfg(not(unix))]
+    {
+        fs::metadata(path)
+            .map(|m| !m.permissions().readonly())
+            .unwrap_or(false)
+    }
+}
+
+fn collect_writable_bench_mounts(
+    storage: &[crate::models::telemetry::StorageDeviceTelemetry],
+) -> Vec<SharedString> {
+    let mut mounts: Vec<String> = Vec::new();
+    let mut push_unique = |p: &std::path::Path| {
+        if is_writable_dir(p) {
+            let s = p.to_string_lossy().into_owned();
+            if !mounts.iter().any(|existing| existing == &s) {
+                mounts.push(s);
+            }
+        }
+    };
+
+    for d in storage {
+        push_unique(std::path::Path::new(&d.mount_point));
+    }
+    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+        push_unique(&home);
+    }
+    push_unique(&std::env::temp_dir());
+
+    mounts.into_iter().map(SharedString::from).collect()
 }
 
 pub(crate) fn update_vec_model<T: Clone + PartialEq + 'static>(model: ModelRc<T>, items: Vec<T>) {
@@ -135,6 +195,13 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
     window.set_proc_rows(ModelRc::new(VecModel::default()));
     window.set_proc_summaries(ModelRc::new(VecModel::default()));
     window.set_proc_detail_rows(ModelRc::new(VecModel::default()));
+    window.set_bench_mounts(ModelRc::new(VecModel::default()));
+    window.set_bench_results(ModelRc::new(VecModel::default()));
+    update_vec_model(
+        window.get_bench_mounts(),
+        collect_writable_bench_mounts(&[]),
+    );
+    window.set_bench_mount_index(0);
     window.set_cc_export_directory(
         config_path
             .as_ref()
@@ -244,6 +311,7 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
         process_cache: Default::default(),
         selected_process: None,
         force_process_refresh: false,
+        tuning_gpu_id: None,
         control_gpu_id: None,
         control_histories: (0..10).map(|_| BoundedHistory::new(901)).collect(),
         control_chart_stamp: None,
@@ -705,45 +773,61 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             DEFAULT_SOCKET_PATH,
         };
 
-        let build_profile = |win: &AppWindow| -> GpuTuningProfile {
+        let build_fan_curve = |win: &AppWindow| -> FanCurveConfig {
+            FanCurveConfig {
+                enabled: win.get_gpu_tuning_fan_enabled(),
+                hysteresis_c: 3,
+                points: vec![
+                    FanCurvePoint {
+                        temp_c: 40,
+                        pwm_percent: win.get_gpu_tuning_fan_p1_pwm().clamp(0, 100) as u32,
+                    },
+                    FanCurvePoint {
+                        temp_c: 55,
+                        pwm_percent: win.get_gpu_tuning_fan_p2_pwm().clamp(0, 100) as u32,
+                    },
+                    FanCurvePoint {
+                        temp_c: 70,
+                        pwm_percent: win.get_gpu_tuning_fan_p3_pwm().clamp(0, 100) as u32,
+                    },
+                    FanCurvePoint {
+                        temp_c: 82,
+                        pwm_percent: win.get_gpu_tuning_fan_p4_pwm().clamp(0, 100) as u32,
+                    },
+                ],
+            }
+        };
+
+        let build_profile = move |win: &AppWindow| -> GpuTuningProfile {
             let gpu_id = win.get_selected_gpu().id.to_string();
+            let is_nvidia = win.get_gpu_tuning_is_nvidia();
+            let cap_mhz = win.get_gpu_tuning_vf_max_clock_mhz();
+            let locked_core_max_mhz =
+                if is_nvidia && win.get_gpu_tuning_vf_cap_enabled() && cap_mhz >= 1200 {
+                    Some(cap_mhz as u32)
+                } else {
+                    None
+                };
+            let locked_core_min_mhz = locked_core_max_mhz.map(|max_c| 210u32.min(max_c));
             GpuTuningProfile {
                 gpu_id,
                 power_limit_w: Some(win.get_gpu_tuning_power_w() as f64),
                 core_clock_offset_mhz: Some(win.get_gpu_tuning_core_offset_mhz()),
                 mem_clock_offset_mhz: Some(win.get_gpu_tuning_mem_offset_mhz()),
-                locked_core_min_mhz: None,
-                locked_core_max_mhz: None,
-                voltage_offset_mv: Some(win.get_gpu_tuning_voltage_offset_mv()),
-                fan_curve: Some(FanCurveConfig {
-                    enabled: win.get_gpu_tuning_fan_enabled(),
-                    hysteresis_c: 3,
-                    points: vec![
-                        FanCurvePoint {
-                            temp_c: 40,
-                            pwm_percent: win.get_gpu_tuning_fan_p1_pwm().clamp(0, 100) as u32,
-                        },
-                        FanCurvePoint {
-                            temp_c: 55,
-                            pwm_percent: win.get_gpu_tuning_fan_p2_pwm().clamp(0, 100) as u32,
-                        },
-                        FanCurvePoint {
-                            temp_c: 70,
-                            pwm_percent: win.get_gpu_tuning_fan_p3_pwm().clamp(0, 100) as u32,
-                        },
-                        FanCurvePoint {
-                            temp_c: 82,
-                            pwm_percent: win.get_gpu_tuning_fan_p4_pwm().clamp(0, 100) as u32,
-                        },
-                    ],
-                }),
+                locked_core_min_mhz,
+                locked_core_max_mhz,
+                voltage_offset_mv: (!is_nvidia).then(|| win.get_gpu_tuning_voltage_offset_mv()),
+                fan_curve: Some(build_fan_curve(win)),
+                vf_curve: None,
             }
         };
 
         {
+            let shared_c = shared.clone();
             let weak = window.as_weak();
             window.on_gpu_tuning_connect(move || {
                 let weak_bg = weak.clone();
+                let shared_bg = shared_c.clone();
                 let gpu_id = weak
                     .upgrade()
                     .map(|w| w.get_selected_gpu().id.to_string())
@@ -751,21 +835,43 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 thread::spawn(move || {
                     let sock = std::path::Path::new(DEFAULT_SOCKET_PATH);
                     if !client::is_daemon_reachable(sock) {
-                        if let Err(err) = client::launch_daemon_via_pkexec(sock) {
-                            let _ = slint::invoke_from_event_loop(move || {
-                                if let Some(w) = weak_bg.upgrade() {
-                                    w.set_gpu_tuning_daemon_connected(false);
-                                    w.set_gpu_tuning_error(true);
-                                    w.set_gpu_tuning_status(err.into());
+                        match client::launch_daemon_via_pkexec(sock) {
+                            Ok(mut child) => {
+                                // Wait for pkexec authorization + daemon socket bind (up to 25 s).
+                                for _ in 0..100 {
+                                    thread::sleep(Duration::from_millis(250));
+                                    if client::is_daemon_reachable(sock) {
+                                        break;
+                                    }
+                                    if matches!(child.try_wait(), Ok(Some(_))) {
+                                        break;
+                                    }
                                 }
-                            });
-                            return;
+                            }
+                            Err(err) => {
+                                let _ = slint::invoke_from_event_loop(move || {
+                                    if let (Ok(state), Some(w)) =
+                                        (shared_bg.lock(), weak_bg.upgrade())
+                                    {
+                                        w.set_gpu_tuning_daemon_connected(false);
+                                        w.set_gpu_tuning_error(true);
+                                        w.set_gpu_tuning_status(
+                                            format!(
+                                                "{}: {err}",
+                                                state.localizer.tr("gpu_tuning_pkexec_failed")
+                                            )
+                                            .into(),
+                                        );
+                                    }
+                                });
+                                return;
+                            }
                         }
-                        thread::sleep(Duration::from_millis(400));
                     }
-                    let resp = client::send_request(sock, &RpcRequest::QueryLimits { gpu_id });
+                    let resp =
+                        client::send_request_typed(sock, &RpcRequest::QueryLimits { gpu_id });
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = weak_bg.upgrade() {
+                        if let (Ok(state), Some(w)) = (shared_bg.lock(), weak_bg.upgrade()) {
                             match resp {
                                 Ok(RpcResponse::Limits(limits)) => {
                                     w.set_gpu_tuning_daemon_connected(true);
@@ -773,12 +879,21 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                                     w.set_gpu_tuning_power_max(limits.power_max_w as f32);
                                     w.set_gpu_tuning_power_w(limits.power_default_w as f32);
                                     w.set_gpu_tuning_error(false);
-                                    w.set_gpu_tuning_status("Connected to voltixd.".into());
+                                    w.set_gpu_tuning_status(
+                                        state.localizer.tr("gpu_tuning_connected").into(),
+                                    );
                                 }
-                                Ok(RpcResponse::Error { message }) | Err(message) => {
+                                Ok(RpcResponse::Error { message }) => {
                                     w.set_gpu_tuning_daemon_connected(false);
                                     w.set_gpu_tuning_error(true);
                                     w.set_gpu_tuning_status(message.into());
+                                }
+                                Err(err) => {
+                                    w.set_gpu_tuning_daemon_connected(false);
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(
+                                        format_tuning_rpc_error(err, &state.localizer).into(),
+                                    );
                                 }
                                 _ => {}
                             }
@@ -788,6 +903,7 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             });
         }
         {
+            let shared_c = shared.clone();
             let weak = window.as_weak();
             window.on_gpu_tuning_apply(move || {
                 let Some(win) = weak.upgrade() else {
@@ -795,22 +911,29 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 };
                 let profile = build_profile(&win);
                 let weak_bg = weak.clone();
+                let shared_bg = shared_c.clone();
                 thread::spawn(move || {
-                    let resp = client::send_request(
+                    let resp = client::send_request_typed(
                         std::path::Path::new(DEFAULT_SOCKET_PATH),
                         &RpcRequest::ApplyProfile { profile },
                     );
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = weak_bg.upgrade() {
+                        if let (Ok(state), Some(w)) = (shared_bg.lock(), weak_bg.upgrade()) {
                             match resp {
                                 Ok(RpcResponse::Applied { message }) => {
                                     w.set_gpu_tuning_daemon_connected(true);
                                     w.set_gpu_tuning_error(false);
                                     w.set_gpu_tuning_status(message.into());
                                 }
-                                Ok(RpcResponse::Error { message }) | Err(message) => {
+                                Ok(RpcResponse::Error { message }) => {
                                     w.set_gpu_tuning_error(true);
                                     w.set_gpu_tuning_status(message.into());
+                                }
+                                Err(err) => {
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(
+                                        format_tuning_rpc_error(err, &state.localizer).into(),
+                                    );
                                 }
                                 _ => {}
                             }
@@ -820,6 +943,89 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             });
         }
         {
+            let shared_c = shared.clone();
+            let weak = window.as_weak();
+            window.on_gpu_tuning_fan_apply(move || {
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
+                let gpu_id = win.get_selected_gpu().id.to_string();
+                let fan_curve = build_fan_curve(&win);
+                let weak_bg = weak.clone();
+                let shared_bg = shared_c.clone();
+                thread::spawn(move || {
+                    let resp = client::send_request_typed(
+                        std::path::Path::new(DEFAULT_SOCKET_PATH),
+                        &RpcRequest::ApplyFanCurve { gpu_id, fan_curve },
+                    );
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let (Ok(state), Some(w)) = (shared_bg.lock(), weak_bg.upgrade()) {
+                            match resp {
+                                Ok(RpcResponse::Applied { message }) => {
+                                    w.set_gpu_tuning_daemon_connected(true);
+                                    w.set_gpu_tuning_fan_error(false);
+                                    w.set_gpu_tuning_fan_status(message.into());
+                                }
+                                Ok(RpcResponse::Error { message }) => {
+                                    w.set_gpu_tuning_fan_error(true);
+                                    w.set_gpu_tuning_fan_status(message.into());
+                                }
+                                Err(err) => {
+                                    w.set_gpu_tuning_fan_error(true);
+                                    w.set_gpu_tuning_fan_status(
+                                        format_tuning_rpc_error(err, &state.localizer).into(),
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let shared_c = shared.clone();
+            let weak = window.as_weak();
+            window.on_gpu_tuning_fan_reset(move || {
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
+                let gpu_id = win.get_selected_gpu().id.to_string();
+                let weak_bg = weak.clone();
+                let shared_bg = shared_c.clone();
+                thread::spawn(move || {
+                    let resp = client::send_request_typed(
+                        std::path::Path::new(DEFAULT_SOCKET_PATH),
+                        &RpcRequest::ResetFan { gpu_id },
+                    );
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let (Ok(state), Some(w)) = (shared_bg.lock(), weak_bg.upgrade()) {
+                            w.set_gpu_tuning_fan_enabled(false);
+                            match resp {
+                                Ok(RpcResponse::Applied { message }) => {
+                                    w.set_gpu_tuning_daemon_connected(true);
+                                    w.set_gpu_tuning_fan_error(false);
+                                    w.set_gpu_tuning_fan_status(message.into());
+                                }
+                                Ok(RpcResponse::Error { message }) => {
+                                    w.set_gpu_tuning_fan_error(true);
+                                    w.set_gpu_tuning_fan_status(message.into());
+                                }
+                                Err(err) => {
+                                    w.set_gpu_tuning_fan_error(true);
+                                    w.set_gpu_tuning_fan_status(
+                                        format_tuning_rpc_error(err, &state.localizer).into(),
+                                    );
+                                }
+                                _ => {}
+                            }
+                        }
+                    });
+                });
+            });
+        }
+        {
+            let shared_c = shared.clone();
             let weak = window.as_weak();
             window.on_gpu_tuning_reset(move || {
                 let Some(win) = weak.upgrade() else {
@@ -827,25 +1033,33 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 };
                 let gpu_id = win.get_selected_gpu().id.to_string();
                 let weak_bg = weak.clone();
+                let shared_bg = shared_c.clone();
                 thread::spawn(move || {
-                    let resp = client::send_request(
+                    let resp = client::send_request_typed(
                         std::path::Path::new(DEFAULT_SOCKET_PATH),
                         &RpcRequest::ResetGpu { gpu_id },
                     );
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = weak_bg.upgrade() {
+                        if let (Ok(state), Some(w)) = (shared_bg.lock(), weak_bg.upgrade()) {
                             w.set_gpu_tuning_core_offset_mhz(0);
                             w.set_gpu_tuning_mem_offset_mhz(0);
                             w.set_gpu_tuning_voltage_offset_mv(0);
                             w.set_gpu_tuning_fan_enabled(false);
+                            w.set_gpu_tuning_vf_cap_enabled(false);
                             match resp {
                                 Ok(RpcResponse::Applied { message }) => {
                                     w.set_gpu_tuning_error(false);
                                     w.set_gpu_tuning_status(message.into());
                                 }
-                                Ok(RpcResponse::Error { message }) | Err(message) => {
+                                Ok(RpcResponse::Error { message }) => {
                                     w.set_gpu_tuning_error(true);
                                     w.set_gpu_tuning_status(message.into());
+                                }
+                                Err(err) => {
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(
+                                        format_tuning_rpc_error(err, &state.localizer).into(),
+                                    );
                                 }
                                 _ => {}
                             }
@@ -855,25 +1069,34 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             });
         }
         {
+            let shared_c = shared.clone();
             let weak = window.as_weak();
             window.on_gpu_tuning_save(move || {
                 let Some(win) = weak.upgrade() else {
                     return;
                 };
                 let profile = build_profile(&win);
-                if let Some(path) = default_profiles_path() {
+                if let (Ok(state), Some(path)) = (shared_c.lock(), default_profiles_path()) {
                     let mut map = load_profiles(&path);
                     map.insert(profile.gpu_id.clone(), profile);
                     match save_profiles(&path, &map) {
                         Ok(()) => {
                             win.set_gpu_tuning_error(false);
                             win.set_gpu_tuning_status(
-                                format!("Saved GPU profile to {}", path.display()).into(),
+                                format!(
+                                    "{} {}",
+                                    state.localizer.tr("gpu_tuning_saved"),
+                                    path.display()
+                                )
+                                .into(),
                             );
                         }
                         Err(err) => {
                             win.set_gpu_tuning_error(true);
-                            win.set_gpu_tuning_status(format!("Save failed: {err}").into());
+                            win.set_gpu_tuning_status(
+                                format!("{}: {err}", state.localizer.tr("gpu_tuning_save_failed"))
+                                    .into(),
+                            );
                         }
                     }
                 }
@@ -883,6 +1106,7 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             (true, AppWindow::on_gpu_tuning_auto_uv as fn(&AppWindow, _)),
             (false, AppWindow::on_gpu_tuning_auto_oc as fn(&AppWindow, _)),
         ] {
+            let shared_c = shared.clone();
             let weak = window.as_weak();
             register(&window, move || {
                 let Some(win) = weak.upgrade() else {
@@ -895,15 +1119,20 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                     AutoTuneConfig::safe_overclock()
                 };
                 win.set_gpu_tuning_error(false);
-                win.set_gpu_tuning_status("Running guarded Auto-Tune via voltixd…".into());
+                if let Ok(state) = shared_c.lock() {
+                    win.set_gpu_tuning_status(
+                        state.localizer.tr("gpu_tuning_autotune_running").into(),
+                    );
+                }
                 let weak_bg = weak.clone();
+                let shared_bg = shared_c.clone();
                 thread::spawn(move || {
-                    let resp = client::send_request(
+                    let resp = client::send_request_typed(
                         std::path::Path::new(DEFAULT_SOCKET_PATH),
                         &RpcRequest::StartAutoTune { gpu_id, config },
                     );
                     let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(w) = weak_bg.upgrade() {
+                        if let (Ok(state), Some(w)) = (shared_bg.lock(), weak_bg.upgrade()) {
                             match resp {
                                 Ok(RpcResponse::AutoTuneResult(report)) => {
                                     if let Some(vo) = report.confirmed_profile.voltage_offset_mv {
@@ -924,9 +1153,15 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                                     w.set_gpu_tuning_error(report.reverted);
                                     w.set_gpu_tuning_status(report.reason.into());
                                 }
-                                Ok(RpcResponse::Error { message }) | Err(message) => {
+                                Ok(RpcResponse::Error { message }) => {
                                     w.set_gpu_tuning_error(true);
                                     w.set_gpu_tuning_status(message.into());
+                                }
+                                Err(err) => {
+                                    w.set_gpu_tuning_error(true);
+                                    w.set_gpu_tuning_status(
+                                        format_tuning_rpc_error(err, &state.localizer).into(),
+                                    );
                                 }
                                 _ => {}
                             }
@@ -1030,7 +1265,6 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
         }
         {
             let cancel = bench_cancel.clone();
-            let shared_c = shared.clone();
             let weak = window.as_weak();
             window.on_run_disk_benchmark(move |mount_idx, size_idx| {
                 let Some(win) = weak.upgrade() else {
@@ -1039,16 +1273,10 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                 if win.get_bench_running() {
                     return;
                 }
-                let mount_path = shared_c
-                    .lock()
-                    .ok()
-                    .and_then(|s| {
-                        s.latest_snapshot.as_ref().and_then(|snap| {
-                            snap.storage
-                                .get(mount_idx.max(0) as usize)
-                                .map(|d| PathBuf::from(&d.mount_point))
-                        })
-                    })
+                let mount_path = win
+                    .get_bench_mounts()
+                    .row_data(mount_idx.max(0) as usize)
+                    .map(|s| PathBuf::from(s.as_str()))
                     .unwrap_or_else(std::env::temp_dir);
 
                 cancel.store(false, Ordering::SeqCst);
@@ -1621,6 +1849,10 @@ pub fn apply_i18n_to_window(window: &AppWindow, loc: &Localizer) {
     i18n.set_gpu_tuning_core_offset(SharedString::from(loc.tr("gpu_tuning_core_offset")));
     i18n.set_gpu_tuning_mem_offset(SharedString::from(loc.tr("gpu_tuning_mem_offset")));
     i18n.set_gpu_tuning_voltage_offset(SharedString::from(loc.tr("gpu_tuning_voltage_offset")));
+    i18n.set_gpu_tuning_vf_max_cap(SharedString::from(loc.tr("gpu_tuning_vf_max_cap")));
+    i18n.set_gpu_tuning_vf_auto(SharedString::from(loc.tr("gpu_tuning_vf_auto")));
+    i18n.set_gpu_fan_apply(SharedString::from(loc.tr("gpu_fan_apply")));
+    i18n.set_gpu_fan_auto(SharedString::from(loc.tr("gpu_fan_auto")));
     i18n.set_gpu_history_title(SharedString::from(loc.tr("gpu_history_title")));
 
     i18n.set_mem_total(SharedString::from(loc.tr("mem_total")));
@@ -1745,7 +1977,11 @@ fn render_snapshot_to_window(window: &AppWindow, state: &mut SharedState) {
     match snap.cpu.utilization_scope {
         CpuUtilizationScope::ProcessOnly => {
             window.set_cpu_header_label(SharedString::from(loc.tr("header_app_cpu_short")));
-            window.set_dash_cpu_card_label(SharedString::from(loc.tr("dash_cpu_app_card")));
+            if cfg!(target_os = "android") {
+                window.set_dash_cpu_card_label(SharedString::from(loc.tr("dash_cpu_card")));
+            } else {
+                window.set_dash_cpu_card_label(SharedString::from(loc.tr("dash_cpu_app_card")));
+            }
             window.set_dash_cpu_util_text(proc_util_text);
             window.set_dash_cpu_util_percent(
                 snap.cpu.process_utilization.copied().unwrap_or(0.0) as f32
@@ -1963,6 +2199,34 @@ fn render_snapshot_to_window(window: &AppWindow, state: &mut SharedState) {
     window.set_has_gpus(has_gpus);
     window.set_selected_gpu_index(selected_idx as i32);
     window.set_selected_gpu(selected_gpu_item.clone());
+    if let Some(gpu) = snap.gpus.get(selected_idx) {
+        let is_nvidia = gpu.vendor == crate::models::telemetry::GpuVendor::Nvidia;
+        window.set_gpu_tuning_is_nvidia(is_nvidia);
+        if state.tuning_gpu_id.as_deref() != Some(gpu.id.as_str()) {
+            state.tuning_gpu_id = Some(gpu.id.clone());
+            if let Some(limit_w) = gpu.power_limit_watts.copied() {
+                let min_w = gpu
+                    .power_limit_min_watts
+                    .copied()
+                    .unwrap_or_else(|| (limit_w * 0.5).clamp(25.0, limit_w));
+                let max_w = gpu
+                    .power_limit_max_watts
+                    .copied()
+                    .unwrap_or(limit_w)
+                    .max(limit_w)
+                    .max(min_w + 1.0);
+                window.set_gpu_tuning_power_min(min_w as f32);
+                window.set_gpu_tuning_power_max(max_w as f32);
+                window.set_gpu_tuning_power_w(limit_w.clamp(min_w, max_w) as f32);
+            }
+            if let Some(clk) = gpu.core_clock_mhz.copied() {
+                if clk >= 1200 {
+                    let rounded = (((clk as i32) + 7) / 15 * 15).clamp(1500, 3000);
+                    window.set_gpu_tuning_vf_max_clock_mhz(rounded);
+                }
+            }
+        }
+    }
 
     if has_gpus {
         window.set_dash_gpu_util_text(selected_gpu_item.util_text.clone());
@@ -2017,12 +2281,14 @@ fn render_snapshot_to_window(window: &AppWindow, state: &mut SharedState) {
         loc,
     )));
     window.set_storage_notice_text(SharedString::from(build_storage_notice(&snap.storage, loc)));
-    let mounts: Vec<SharedString> = snap
-        .storage
-        .iter()
-        .map(|s| SharedString::from(s.mount_point.as_str()))
-        .collect();
+    let mounts = collect_writable_bench_mounts(&snap.storage);
+    let mount_len = mounts.len() as i32;
     update_vec_model(window.get_bench_mounts(), mounts);
+    if mount_len > 0
+        && (window.get_bench_mount_index() < 0 || window.get_bench_mount_index() >= mount_len)
+    {
+        window.set_bench_mount_index(0);
+    }
 
     crate::control_center::render(window, snap, loc, selected_idx);
     crate::process_ui::render(window, snap, loc, &mut state.process_cache);

@@ -471,9 +471,48 @@ pub fn render(window: &AppWindow, snap: &TelemetrySnapshot, loc: &Localizer, gpu
     } else {
         None
     };
-    let mut summaries = vec![
+    let android = window.get_android_platform();
+    let cpu_summary = if android && snap.cpu.utilization_scope != CpuUtilizationScope::SystemWide {
+        // Non-root Android fallback: show general system CPU metrics (avg frequency / load)
+        // instead of Voltix app process CPU.
+        let avg_mhz = snap.cpu.average_frequency_mhz.copied();
+        let max_mhz = snap
+            .cpu
+            .per_core
+            .iter()
+            .filter_map(|c| c.frequency_mhz.copied())
+            .fold(0.0_f64, f64::max);
+        let load1 = std::fs::read_to_string("/proc/loadavg")
+            .ok()
+            .and_then(|s| s.split_whitespace().next()?.parse::<f64>().ok());
+        let cores = snap.cpu.logical_cpus.copied().unwrap_or(0);
+        let (primary, pct) = if let Some(mhz) = avg_mhz {
+            let p = if max_mhz > 0.0 {
+                Some((mhz / max_mhz * 100.0).clamp(0.0, 100.0))
+            } else {
+                None
+            };
+            (format!("{mhz:.0} MHz"), p)
+        } else if let Some(l) = load1 {
+            let p = if cores > 0 {
+                Some((l / cores as f64 * 100.0).clamp(0.0, 100.0))
+            } else {
+                None
+            };
+            (format!("{l:.2}"), p)
+        } else {
+            (loc.tr("status_unavailable").into(), None)
+        };
+        let detail = match (cores > 0, load1) {
+            (true, Some(l)) => format!("{cores}c · load {l:.2}"),
+            (true, None) => format!("{cores} cores"),
+            (false, Some(l)) => format!("load {l:.2}"),
+            (false, None) => value(snap.cpu.average_frequency_mhz.copied(), " MHz", loc),
+        };
+        summary("CPU", primary, detail, pct)
+    } else {
         summary(
-            if snap.cpu.utilization_scope == CpuUtilizationScope::ProcessOnly {
+            if !android && snap.cpu.utilization_scope == CpuUtilizationScope::ProcessOnly {
                 loc.tr("cpu_process_util")
             } else {
                 "CPU"
@@ -481,7 +520,10 @@ pub fn render(window: &AppWindow, snap: &TelemetrySnapshot, loc: &Localizer, gpu
             value(live[0], "%", loc),
             value(snap.cpu.average_frequency_mhz.copied(), " MHz", loc),
             live[0],
-        ),
+        )
+    };
+    let mut summaries = vec![
+        cpu_summary,
         summary(
             "GPU",
             value(live[1], "%", loc),

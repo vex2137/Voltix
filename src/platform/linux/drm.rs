@@ -179,6 +179,15 @@ fn read_card_telemetry(
                 memory_clock_mhz: MetricValue::Unsupported("Not exposed via DRM sysfs".into()),
                 power_draw_watts,
                 power_limit_watts,
+                power_limit_min_watts: read_hwmon_power_file(
+                    card.hwmon_dir.as_deref(),
+                    "power1_cap_min",
+                ),
+                power_limit_max_watts: read_hwmon_power_file(
+                    card.hwmon_dir.as_deref(),
+                    "power1_cap_max",
+                ),
+                voltage_mv: read_hwmon_voltage_mv(card.hwmon_dir.as_deref()),
                 fan_rpm: read_hwmon_fan_rpm(card.hwmon_dir.as_deref()),
                 fan_speed_percent: read_hwmon_fan_percent(card.hwmon_dir.as_deref()),
                 pcie_link: read_pcie_link_sysfs(&card.device_dir),
@@ -231,6 +240,9 @@ fn read_amd_telemetry(
         memory_clock_mhz,
         power_draw_watts,
         power_limit_watts,
+        power_limit_min_watts: read_hwmon_power_file(card.hwmon_dir.as_deref(), "power1_cap_min"),
+        power_limit_max_watts: read_hwmon_power_file(card.hwmon_dir.as_deref(), "power1_cap_max"),
+        voltage_mv: read_hwmon_voltage_mv(card.hwmon_dir.as_deref()),
         fan_rpm,
         fan_speed_percent,
         pcie_link,
@@ -308,6 +320,9 @@ fn read_intel_telemetry(
         memory_clock_mhz: MetricValue::Unsupported("Not exposed by Intel DRM sysfs".into()),
         power_draw_watts,
         power_limit_watts,
+        power_limit_min_watts: read_hwmon_power_file(card.hwmon_dir.as_deref(), "power1_cap_min"),
+        power_limit_max_watts: read_hwmon_power_file(card.hwmon_dir.as_deref(), "power1_cap_max"),
+        voltage_mv: read_hwmon_voltage_mv(card.hwmon_dir.as_deref()),
         fan_rpm,
         fan_speed_percent,
         pcie_link,
@@ -359,6 +374,30 @@ pub fn energy_uj_delta_to_watts(prev_uj: u64, curr_uj: u64, seconds: f64) -> Opt
     }
     let delta_uj = curr_uj.checked_sub(prev_uj)?;
     Some((delta_uj as f64) / (seconds * 1_000_000.0))
+}
+
+fn read_hwmon_power_file(hwmon_dir: Option<&Path>, file: &str) -> MetricValue<f64> {
+    let Some(hw) = hwmon_dir else {
+        return MetricValue::Unsupported("No GPU hwmon interface".into());
+    };
+    let path = hw.join(file);
+    if path.exists() {
+        read_hwmon_microwatts_to_watts(&path)
+    } else {
+        MetricValue::Unsupported(format!("{file} not exposed"))
+    }
+}
+
+fn read_hwmon_voltage_mv(hwmon_dir: Option<&Path>) -> MetricValue<u32> {
+    let Some(hw) = hwmon_dir else {
+        return MetricValue::Unsupported("No GPU hwmon interface".into());
+    };
+    let path = hw.join("in0_input");
+    if path.exists() {
+        read_u64_sysfs(&path).map(|mv| *mv as u32)
+    } else {
+        MetricValue::Unsupported("GPU voltage sensor not exposed".into())
+    }
 }
 
 fn read_hwmon_power(hwmon_dir: Option<&Path>) -> (MetricValue<f64>, MetricValue<f64>) {

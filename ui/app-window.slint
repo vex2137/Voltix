@@ -191,10 +191,17 @@ export component AppWindow inherits Window {
     in-out property <int> gpu-tuning-fan-p2-pwm: 50;
     in-out property <int> gpu-tuning-fan-p3-pwm: 75;
     in-out property <int> gpu-tuning-fan-p4-pwm: 100;
+    in property <bool> gpu-tuning-is-nvidia: false;
+    in-out property <bool> gpu-tuning-vf-cap-enabled: false;
+    in-out property <int> gpu-tuning-vf-max-clock-mhz: 2400;
     in-out property <string> gpu-tuning-status: "";
     in-out property <bool> gpu-tuning-error: false;
+    in-out property <string> gpu-tuning-fan-status: "";
+    in-out property <bool> gpu-tuning-fan-error: false;
     callback gpu-tuning-connect();
     callback gpu-tuning-apply();
+    callback gpu-tuning-fan-apply();
+    callback gpu-tuning-fan-reset();
     callback gpu-tuning-reset();
     callback gpu-tuning-save();
     callback gpu-tuning-auto-uv();
@@ -622,11 +629,18 @@ export component AppWindow inherits Window {
                     tuning-fan-p2-pwm <=> root.gpu-tuning-fan-p2-pwm;
                     tuning-fan-p3-pwm <=> root.gpu-tuning-fan-p3-pwm;
                     tuning-fan-p4-pwm <=> root.gpu-tuning-fan-p4-pwm;
+                    tuning-is-nvidia: root.gpu-tuning-is-nvidia;
+                    tuning-vf-cap-enabled <=> root.gpu-tuning-vf-cap-enabled;
+                    tuning-vf-max-clock-mhz <=> root.gpu-tuning-vf-max-clock-mhz;
                     tuning-status: root.gpu-tuning-status;
                     tuning-error: root.gpu-tuning-error;
+                    tuning-fan-status: root.gpu-tuning-fan-status;
+                    tuning-fan-error: root.gpu-tuning-fan-error;
                     select-gpu(idx) => { root.select-gpu(idx); }
                     tuning-connect => { root.gpu-tuning-connect(); }
                     tuning-apply => { root.gpu-tuning-apply(); }
+                    tuning-fan-apply => { root.gpu-tuning-fan-apply(); }
+                    tuning-fan-reset => { root.gpu-tuning-fan-reset(); }
                     tuning-reset => { root.gpu-tuning-reset(); }
                     tuning-save => { root.gpu-tuning-save(); }
                     tuning-auto-uv => { root.gpu-tuning-auto-uv(); }

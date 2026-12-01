@@ -98,6 +98,40 @@ impl Default for FanCurveConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VfCurvePoint {
+    pub voltage_mv: u32,
+    pub clock_mhz: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VfCurveConfig {
+    pub enabled: bool,
+    pub points: Vec<VfCurvePoint>,
+}
+
+impl Default for VfCurveConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            points: vec![
+                VfCurvePoint {
+                    voltage_mv: 850,
+                    clock_mhz: 1600,
+                },
+                VfCurvePoint {
+                    voltage_mv: 950,
+                    clock_mhz: 2100,
+                },
+                VfCurvePoint {
+                    voltage_mv: 1050,
+                    clock_mhz: 2550,
+                },
+            ],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct GpuTuningProfile {
     pub gpu_id: String,
@@ -108,6 +142,8 @@ pub struct GpuTuningProfile {
     pub locked_core_max_mhz: Option<u32>,
     pub voltage_offset_mv: Option<i32>,
     pub fan_curve: Option<FanCurveConfig>,
+    #[serde(default)]
+    pub vf_curve: Option<VfCurveConfig>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,6 +204,7 @@ pub enum TuningValidationError {
     VoltageOffsetOutOfBounds,
     InvalidLockedClockRange,
     InvalidFanCurve(&'static str),
+    InvalidVfCurve(&'static str),
 }
 
 impl std::fmt::Display for TuningValidationError {
@@ -180,6 +217,7 @@ impl std::fmt::Display for TuningValidationError {
             Self::VoltageOffsetOutOfBounds => write!(f, "Voltage offset is outside safe limits"),
             Self::InvalidLockedClockRange => write!(f, "Locked core clock min exceeds max"),
             Self::InvalidFanCurve(msg) => write!(f, "Invalid fan curve: {msg}"),
+            Self::InvalidVfCurve(msg) => write!(f, "Invalid V/F curve: {msg}"),
         }
     }
 }
@@ -218,15 +256,49 @@ pub fn validate_profile(
             return Err(TuningValidationError::MemOffsetOutOfBounds);
         }
     }
-    if let (Some(min_c), Some(max_c)) = (profile.locked_core_min_mhz, profile.locked_core_max_mhz) {
+    if let Some(max_c) = profile.locked_core_max_mhz {
+        let min_c = profile.locked_core_min_mhz.unwrap_or(210);
         if min_c == 0 || min_c > max_c || max_c > 5000 {
             return Err(TuningValidationError::InvalidLockedClockRange);
         }
+    } else if let Some(min_c) = profile.locked_core_min_mhz {
+        if min_c == 0 || min_c > 5000 {
+            return Err(TuningValidationError::InvalidLockedClockRange);
+        }
+    }
+    if let Some(vf) = &profile.vf_curve {
+        if vf.enabled {
+            if vf.points.len() < 2 {
+                return Err(TuningValidationError::InvalidVfCurve(
+                    "need at least 2 V/F points",
+                ));
+            }
+            for pt in &vf.points {
+                if !(500..=1500).contains(&pt.voltage_mv) || !(200..=4500).contains(&pt.clock_mhz) {
+                    return Err(TuningValidationError::InvalidVfCurve(
+                        "point exceeds voltage or clock bounds",
+                    ));
+                }
+            }
+            for win in vf.points.windows(2) {
+                if win[0].voltage_mv >= win[1].voltage_mv {
+                    return Err(TuningValidationError::InvalidVfCurve(
+                        "voltages must strictly increase",
+                    ));
+                }
+                if win[0].clock_mhz > win[1].clock_mhz {
+                    return Err(TuningValidationError::InvalidVfCurve(
+                        "clocks must be non-decreasing",
+                    ));
+                }
+            }
+        }
     }
     if let Some(vo) = profile.voltage_offset_mv {
-        if !limits.supports_voltage_offset
-            || vo < limits.voltage_offset_min_mv
-            || vo > limits.voltage_offset_max_mv
+        if vo != 0
+            && (!limits.supports_voltage_offset
+                || vo < limits.voltage_offset_min_mv
+                || vo > limits.voltage_offset_max_mv)
         {
             return Err(TuningValidationError::VoltageOffsetOutOfBounds);
         }
@@ -380,6 +452,13 @@ pub fn build_amd_od_commands(profile: &GpuTuningProfile) -> Vec<String> {
     }
     if let Some(vo) = profile.voltage_offset_mv {
         cmds.push(format!("vo {vo}"));
+    }
+    if let Some(vf) = &profile.vf_curve {
+        if vf.enabled {
+            for (idx, pt) in vf.points.iter().enumerate() {
+                cmds.push(format!("vc {idx} {} {}", pt.clock_mhz, pt.voltage_mv));
+            }
+        }
     }
     if !cmds.is_empty() {
         cmds.push("c".to_string());
@@ -540,6 +619,13 @@ pub enum RpcRequest {
     ApplyProfile {
         profile: GpuTuningProfile,
     },
+    ApplyFanCurve {
+        gpu_id: String,
+        fan_curve: FanCurveConfig,
+    },
+    ResetFan {
+        gpu_id: String,
+    },
     ResetGpu {
         gpu_id: String,
     },
@@ -562,46 +648,76 @@ pub enum RpcResponse {
 #[cfg(unix)]
 pub mod client {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, ErrorKind, Write};
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
 
-    pub fn send_request(socket_path: &Path, req: &RpcRequest) -> Result<RpcResponse, String> {
-        let mut stream = UnixStream::connect(socket_path).map_err(|e| {
-            format!(
-                "voltixd unavailable at {} ({e}). Start voltixd via pkexec or systemd.",
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum RpcClientError {
+        PermissionDenied(String),
+        Unavailable(String),
+        Protocol(String),
+    }
+
+    impl std::fmt::Display for RpcClientError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::PermissionDenied(s) | Self::Unavailable(s) | Self::Protocol(s) => {
+                    write!(f, "{s}")
+                }
+            }
+        }
+    }
+
+    pub fn send_request_typed(
+        socket_path: &Path,
+        req: &RpcRequest,
+    ) -> Result<RpcResponse, RpcClientError> {
+        let mut stream = UnixStream::connect(socket_path).map_err(|e| match e.kind() {
+            ErrorKind::PermissionDenied => RpcClientError::PermissionDenied(format!(
+                "Permission denied accessing {} ({e})",
                 socket_path.display()
-            )
+            )),
+            _ => RpcClientError::Unavailable(format!(
+                "voltixd unavailable at {} ({e})",
+                socket_path.display()
+            )),
         })?;
         let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
 
-        let mut payload = serde_json::to_string(req).map_err(|e| e.to_string())?;
+        let mut payload =
+            serde_json::to_string(req).map_err(|e| RpcClientError::Protocol(e.to_string()))?;
         payload.push('\n');
         stream
             .write_all(payload.as_bytes())
-            .map_err(|e| format!("IPC write failed: {e}"))?;
+            .map_err(|e| RpcClientError::Protocol(format!("IPC write failed: {e}")))?;
         stream
             .flush()
-            .map_err(|e| format!("IPC flush failed: {e}"))?;
+            .map_err(|e| RpcClientError::Protocol(format!("IPC flush failed: {e}")))?;
 
         let mut line = String::new();
         let mut reader = BufReader::new(stream);
         reader
             .read_line(&mut line)
-            .map_err(|e| format!("IPC read failed: {e}"))?;
-        serde_json::from_str(line.trim()).map_err(|e| format!("Malformed IPC response: {e}"))
+            .map_err(|e| RpcClientError::Protocol(format!("IPC read failed: {e}")))?;
+        serde_json::from_str(line.trim())
+            .map_err(|e| RpcClientError::Protocol(format!("Malformed IPC response: {e}")))
+    }
+
+    pub fn send_request(socket_path: &Path, req: &RpcRequest) -> Result<RpcResponse, String> {
+        send_request_typed(socket_path, req).map_err(|e| e.to_string())
     }
 
     pub fn is_daemon_reachable(socket_path: &Path) -> bool {
         matches!(
-            send_request(socket_path, &RpcRequest::Ping),
+            send_request_typed(socket_path, &RpcRequest::Ping),
             Ok(RpcResponse::Pong { .. })
         )
     }
 
     /// Launches the privilege-separated `voltixd` helper via `pkexec` without elevating the GUI.
-    pub fn launch_daemon_via_pkexec(socket_path: &Path) -> Result<(), String> {
+    pub fn launch_daemon_via_pkexec(socket_path: &Path) -> Result<std::process::Child, String> {
         let daemon_bin = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("voltixd")))
@@ -612,8 +728,7 @@ pub mod client {
             .arg("--socket")
             .arg(socket_path)
             .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("Failed to invoke pkexec voltixd: {e}"))
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -706,6 +821,62 @@ VDDGFX_OFFSET:  -120mV    50mV
             ..Default::default()
         });
         assert_eq!(cmds, vec!["s 0 800", "s 1 2400", "vo -30", "c"]);
+    }
+
+    #[test]
+    fn validates_vf_curve_and_emits_amd_vc_commands() {
+        let limits = GpuTuningLimits::conservative_default("drm:card0", GpuVendor::Amd);
+        let profile = GpuTuningProfile {
+            gpu_id: "drm:card0".into(),
+            vf_curve: Some(VfCurveConfig {
+                enabled: true,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert!(validate_profile(&profile, &limits).is_ok());
+        let cmds = build_amd_od_commands(&profile);
+        assert_eq!(
+            cmds,
+            vec!["vc 0 1600 850", "vc 1 2100 950", "vc 2 2550 1050", "c"]
+        );
+    }
+
+    #[test]
+    fn nvidia_validation_allows_zero_or_none_voltage_offset_and_rejects_nonzero() {
+        let limits = GpuTuningLimits::conservative_default("nvml:0", GpuVendor::Nvidia);
+        let mut p = GpuTuningProfile {
+            gpu_id: "nvml:0".into(),
+            power_limit_w: Some(115.0),
+            core_clock_offset_mhz: Some(150),
+            mem_clock_offset_mhz: Some(500),
+            locked_core_min_mhz: Some(210),
+            locked_core_max_mhz: Some(2550),
+            voltage_offset_mv: None,
+            ..Default::default()
+        };
+        assert!(validate_profile(&p, &limits).is_ok());
+        p.voltage_offset_mv = Some(0);
+        assert!(validate_profile(&p, &limits).is_ok());
+        p.voltage_offset_mv = Some(-25);
+        assert_eq!(
+            validate_profile(&p, &limits),
+            Err(TuningValidationError::VoltageOffsetOutOfBounds)
+        );
+    }
+
+    #[test]
+    fn fan_curve_rpc_requests_roundtrip() {
+        let req = RpcRequest::ApplyFanCurve {
+            gpu_id: "nvml:0".into(),
+            fan_curve: FanCurveConfig {
+                enabled: true,
+                ..Default::default()
+            },
+        };
+        let encoded = serde_json::to_string(&req).unwrap();
+        let decoded: RpcRequest = serde_json::from_str(&encoded).unwrap();
+        assert!(matches!(decoded, RpcRequest::ApplyFanCurve { .. }));
     }
 
     #[test]

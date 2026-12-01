@@ -763,6 +763,13 @@ pub fn collect_android_gpus() -> Vec<GpuTelemetry> {
         power_limit_watts: MetricValue::Unsupported(
             "Not exposed via unprivileged sysfs".to_string(),
         ),
+        power_limit_min_watts: MetricValue::Unsupported(
+            "Not exposed via unprivileged sysfs".to_string(),
+        ),
+        power_limit_max_watts: MetricValue::Unsupported(
+            "Not exposed via unprivileged sysfs".to_string(),
+        ),
+        voltage_mv: MetricValue::Unsupported("Not exposed on Android".to_string()),
         fan_rpm: MetricValue::Unsupported("Not applicable".to_string()),
         fan_speed_percent: MetricValue::Unsupported("Not applicable".to_string()),
         pcie_link: MetricValue::Unsupported("Not applicable on Android SoC".to_string()),
@@ -770,15 +777,19 @@ pub fn collect_android_gpus() -> Vec<GpuTelemetry> {
 }
 
 pub fn collect_android_storage() -> Vec<StorageDeviceTelemetry> {
-    let candidates = [
+    // `/storage/emulated/0` is a FUSE/sdcardfs overlay backed by `/data/media/0`
+    // (same physical userdata partition, different `st_dev` under FUSE). Reading
+    // both double-counts storage (~950 GiB on a 512 GB device). Prefer `/data`
+    // and fall back to `/storage/emulated/0` only if `/data` cannot be queried.
+    let internal_candidates = [
         ("/data", "Internal Storage", "userdata"),
-        ("/storage/emulated/0", "User Storage", "fuse/sdcardfs"),
+        ("/storage/emulated/0", "Internal Storage", "fuse/sdcardfs"),
     ];
 
-    let mut seen_fsid: HashSet<(u64, u64)> = HashSet::new();
+    let mut seen_dev: HashSet<u64> = HashSet::new();
     let mut results = Vec::new();
 
-    for (mount_point, device_label, fs_label) in candidates {
+    for (mount_point, device_label, fs_label) in internal_candidates {
         let Ok(c_path) = CString::new(mount_point) else {
             continue;
         };
@@ -802,13 +813,11 @@ pub fn collect_android_storage() -> Vec<StorageDeviceTelemetry> {
             use std::os::unix::fs::MetadataExt;
             fs::metadata(mount_point).map(|m| m.dev()).unwrap_or(0)
         };
-        let key = (total, dev_id);
-        if !seen_fsid.insert(key) {
+        if dev_id != 0 && !seen_dev.insert(dev_id) {
             continue;
         }
 
-        let free_root = (stat.f_bfree as u64).saturating_mul(block_size);
-        let used = total.saturating_sub(free_root);
+        let used = total.saturating_sub(available);
         let pct = ((used as f64) / (total as f64)) * 100.0;
 
         results.push(StorageDeviceTelemetry {
@@ -820,6 +829,8 @@ pub fn collect_android_storage() -> Vec<StorageDeviceTelemetry> {
             available_bytes: MetricValue::Available(available),
             utilization_percent: MetricValue::Available(pct.clamp(0.0, 100.0)),
         });
+        // Found the primary userdata partition; do not double-count its FUSE overlay.
+        break;
     }
 
     results

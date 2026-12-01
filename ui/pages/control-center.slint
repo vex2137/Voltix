@@ -1,6 +1,6 @@
 import { DesktopSensors } from "../components/desktop-sensors.slint";
 import { TelemetryGrid } from "../components/telemetry-grid.slint";
-import { ScrollView, Button } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Theme } from "../themes/theme.slint";
 import { I18n } from "../i18n/strings.slint";
 import { ControlSummary, ControlRow, DesktopSensorGroup } from "../models.slint";
@@ -50,7 +50,13 @@ export component ControlCenter inherits Rectangle {
                 for row in (root.columns == 1 ? root.count : (root.columns == 2 ? root.count / 2 : 2)) : HorizontalLayout {
                     spacing: 10px;
                     for column in root.columns : SummaryCard {
-                        private property <int> metric: Theme.interface-mode == 2 ? [1, 0, 3, 2][row * root.columns + column] : row * root.columns + column;
+                        private property <int> metric: root.android-platform
+                            ? (Theme.interface-mode == 2
+                                ? [2, 0, 3, 1][row * root.columns + column]
+                                : [0, 2, 1, 3, 4, 5][row * root.columns + column])
+                            : (Theme.interface-mode == 2
+                                ? [1, 0, 3, 2][row * root.columns + column]
+                                : row * root.columns + column);
                         horizontal-stretch: 1; compact: root.width < 850px || Theme.interface-mode == 1;
                         label: root.summaries[self.metric].label; primary-value: root.summaries[self.metric].value;
                         secondary-value: root.summaries[self.metric].detail; progress: root.summaries[self.metric].percent;
@@ -85,7 +91,20 @@ export component ControlCenter inherits Rectangle {
                     icon: @image-url("../../assets/icons/desktop/studio.svg");
                     clicked => { root.navigate(11); }
                 }
-                HorizontalLayout {
+                if root.width >= 520px : HorizontalLayout {
+                    spacing: 8px;
+                    DashboardActionButton {
+                        label: I18n.cc-open-settings;
+                        icon: @image-url("../../assets/icons/desktop/settings.svg");
+                        clicked => { root.navigate(6); }
+                    }
+                    DashboardActionButton {
+                        label: I18n.cc-open-diagnostics;
+                        icon: @image-url("../../assets/icons/desktop/diagnostics.svg");
+                        clicked => { root.navigate(13); }
+                    }
+                }
+                if root.width < 520px : VerticalLayout {
                     spacing: 8px;
                     DashboardActionButton {
                         label: I18n.cc-open-settings;
@@ -147,7 +166,12 @@ export component ControlCenter inherits Rectangle {
                 icon: @image-url("../../assets/icons/desktop/sensor.svg");
                 clicked => { root.navigate(9); }
             }
-            Button { text: I18n.cc-history; primary: root.history-expanded; clicked => { root.history-expanded = !root.history-expanded; } }
+            DashboardActionButton {
+                label: I18n.cc-history;
+                icon: @image-url("../../assets/icons/desktop/diagnostics.svg");
+                emphasized: root.history-expanded;
+                clicked => { root.history-expanded = !root.history-expanded; }
+            }
             if root.history-expanded : HistoryPanel {
                 source <=> root.history-source; range <=> root.history-range;
                 line: root.history-line; area: root.history-area; has-data: root.history-data;
@@ -156,11 +180,11 @@ export component ControlCenter inherits Rectangle {
             if Theme.interface-mode == 1 : GridLayout {
                 spacing: 12px;
                 Row {
-                    Card { VerticalLayout { padding: 10px; spacing: 5px; alignment: start; SectionTitle { text: I18n.cc-network; } if root.network.length == 0 : Text { text: I18n.cc-no-network; color: Theme.text-muted; wrap: word-wrap; } CompactMetricRows { rows: root.network; } } }
-                    if root.width >= 950px : Card { VerticalLayout { padding: 10px; spacing: 5px; alignment: start; SectionTitle { text: I18n.cc-activity; } if root.disks.length == 0 : Text { text: I18n.cc-no-disk; color: Theme.text-muted; wrap: word-wrap; } CompactMetricRows { rows: root.disks; } } }
+                    Card { min-width: 0px; horizontal-stretch: 1; clip: true; VerticalLayout { width: 100%; min-width: 0px; padding: 12px; spacing: 6px; alignment: start; SectionTitle { text: I18n.cc-network; } if root.network.length == 0 : Text { text: I18n.cc-no-network; color: Theme.text-muted; wrap: word-wrap; } CompactMetricRows { width: 100%; min-width: 0px; rows: root.network; } } }
+                    if root.width >= 950px : Card { min-width: 0px; horizontal-stretch: 1; clip: true; VerticalLayout { width: 100%; min-width: 0px; padding: 12px; spacing: 6px; alignment: start; SectionTitle { text: I18n.cc-activity; } if root.disks.length == 0 : Text { text: I18n.cc-no-disk; color: Theme.text-muted; wrap: word-wrap; } CompactMetricRows { width: 100%; min-width: 0px; rows: root.disks; } } }
                 }
                 if root.width < 950px : Row {
-                    Card { VerticalLayout { padding: 10px; spacing: 5px; alignment: start; SectionTitle { text: I18n.cc-activity; } if root.disks.length == 0 : Text { text: I18n.cc-no-disk; color: Theme.text-muted; wrap: word-wrap; } CompactMetricRows { rows: root.disks; } } }
+                    Card { min-width: 0px; horizontal-stretch: 1; clip: true; VerticalLayout { width: 100%; min-width: 0px; padding: 12px; spacing: 6px; alignment: start; SectionTitle { text: I18n.cc-activity; } if root.disks.length == 0 : Text { text: I18n.cc-no-disk; color: Theme.text-muted; wrap: word-wrap; } CompactMetricRows { width: 100%; min-width: 0px; rows: root.disks; } } }
                 }
             }
             if Theme.interface-mode == 1 && root.android-platform : Card {

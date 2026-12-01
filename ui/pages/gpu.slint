@@ -36,13 +36,20 @@ export component GpuPage inherits Rectangle {
     in-out property <int> tuning-fan-p2-pwm: 50;
     in-out property <int> tuning-fan-p3-pwm: 75;
     in-out property <int> tuning-fan-p4-pwm: 100;
+    in property <bool> tuning-is-nvidia: false;
+    in-out property <bool> tuning-vf-cap-enabled: false;
+    in-out property <int> tuning-vf-max-clock-mhz: 2400;
     in property <string> tuning-status;
     in property <bool> tuning-error: false;
+    in property <string> tuning-fan-status;
+    in property <bool> tuning-fan-error: false;
     private property <bool> tuning-expanded: false;
 
     callback select-gpu(int);
     callback tuning-connect();
     callback tuning-apply();
+    callback tuning-fan-apply();
+    callback tuning-fan-reset();
     callback tuning-reset();
     callback tuning-save();
     callback tuning-auto-uv();
@@ -322,7 +329,13 @@ export component GpuPage inherits Rectangle {
                 }
 
                 if root.can-tune-gpu : Card {
+                    width: 100%;
+                    min-width: 0px;
+                    clip: true;
+
                     VerticalLayout {
+                        width: 100%;
+                        min-width: 0px;
                         padding: root.compact ? 12px : 16px;
                         spacing: 10px;
 
@@ -331,6 +344,7 @@ export component GpuPage inherits Rectangle {
                             SectionTitle {
                                 text: I18n.gpu-tuning-title;
                                 horizontal-stretch: 1;
+                                min-width: 0px;
                                 vertical-alignment: center;
                             }
                             Text {
@@ -349,6 +363,8 @@ export component GpuPage inherits Rectangle {
                         }
 
                         if root.tuning-expanded : VerticalLayout {
+                            width: 100%;
+                            min-width: 0px;
                             spacing: 10px;
 
                             HorizontalLayout {
@@ -360,60 +376,134 @@ export component GpuPage inherits Rectangle {
                                 }
                                 Button { text: I18n.gpu-tuning-auto-uv; clicked => { root.tuning-auto-uv(); } }
                                 Button { text: I18n.gpu-tuning-auto-oc; clicked => { root.tuning-auto-oc(); } }
-                                Rectangle { horizontal-stretch: 1; }
+                                Rectangle { horizontal-stretch: 1; min-width: 0px; }
                             }
 
                             HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: I18n.gpu-power-limit; width: 170px; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                                Slider { horizontal-stretch: 1; minimum: root.tuning-power-min; maximum: root.tuning-power-max; value <=> root.tuning-power-w; }
-                                Text { text: Math.round(root.tuning-power-w) + " W"; width: 64px; font-family: "monospace"; font-size: 12px; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { text: I18n.gpu-power-limit; width: root.compact ? 124px : 156px; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                                Slider { min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; minimum: root.tuning-power-min; maximum: root.tuning-power-max; value <=> root.tuning-power-w; }
+                                Text { text: Math.round(root.tuning-power-w) + " W"; width: 68px; font-family: "monospace"; font-size: 12px; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                             }
 
                             HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: I18n.gpu-tuning-core-offset; width: 170px; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                                Slider { horizontal-stretch: 1; minimum: -300; maximum: 250; value: root.tuning-core-offset-mhz; changed(v) => { root.tuning-core-offset-mhz = Math.round(v); } }
-                                Text { text: (root.tuning-core-offset-mhz > 0 ? "+" : "") + root.tuning-core-offset-mhz + " MHz"; width: 64px; font-family: "monospace"; font-size: 12px; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { text: I18n.gpu-tuning-core-offset; width: root.compact ? 124px : 156px; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                                Slider { min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; minimum: -300; maximum: 250; value: root.tuning-core-offset-mhz; changed(v) => { root.tuning-core-offset-mhz = Math.round(v); } }
+                                Text { text: (root.tuning-core-offset-mhz > 0 ? "+" : "") + root.tuning-core-offset-mhz + " MHz"; width: 68px; font-family: "monospace"; font-size: 12px; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                             }
 
                             HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: I18n.gpu-tuning-mem-offset; width: 170px; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                                Slider { horizontal-stretch: 1; minimum: -500; maximum: 1000; value: root.tuning-mem-offset-mhz; changed(v) => { root.tuning-mem-offset-mhz = Math.round(v); } }
-                                Text { text: (root.tuning-mem-offset-mhz > 0 ? "+" : "") + root.tuning-mem-offset-mhz + " MHz"; width: 64px; font-family: "monospace"; font-size: 12px; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { text: I18n.gpu-tuning-mem-offset; width: root.compact ? 124px : 156px; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                                Slider { min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; minimum: -500; maximum: 1000; value: root.tuning-mem-offset-mhz; changed(v) => { root.tuning-mem-offset-mhz = Math.round(v); } }
+                                Text { text: (root.tuning-mem-offset-mhz > 0 ? "+" : "") + root.tuning-mem-offset-mhz + " MHz"; width: 68px; font-family: "monospace"; font-size: 12px; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                             }
 
-                            HorizontalLayout {
+                            if !root.tuning-is-nvidia : HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: I18n.gpu-tuning-voltage-offset; width: 170px; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; }
-                                Slider { horizontal-stretch: 1; minimum: -150; maximum: 50; value: root.tuning-voltage-offset-mv; changed(v) => { root.tuning-voltage-offset-mv = Math.round(v); } }
-                                Text { text: (root.tuning-voltage-offset-mv > 0 ? "+" : "") + root.tuning-voltage-offset-mv + " mV"; width: 64px; font-family: "monospace"; font-size: 12px; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; }
+                                Text { text: I18n.gpu-tuning-voltage-offset; width: root.compact ? 124px : 156px; font-size: 12px; color: Theme.text-secondary; vertical-alignment: center; overflow: elide; }
+                                Slider { min-width: 0px; preferred-width: 0px; horizontal-stretch: 1; minimum: -150; maximum: 50; value: root.tuning-voltage-offset-mv; changed(v) => { root.tuning-voltage-offset-mv = Math.round(v); } }
+                                Text { text: (root.tuning-voltage-offset-mv > 0 ? "+" : "") + root.tuning-voltage-offset-mv + " mV"; width: 68px; font-family: "monospace"; font-size: 12px; color: Theme.text-primary; horizontal-alignment: right; vertical-alignment: center; overflow: elide; }
                             }
 
-                            CheckBox { text: I18n.gpu-tuning-fan-curve + " (40°C / 55°C / 70°C / 82°C)"; checked <=> root.tuning-fan-enabled; }
-
-                            if root.tuning-fan-enabled : HorizontalLayout {
-                                spacing: 8px;
-                                VerticalLayout {
-                                    horizontal-stretch: 1; spacing: 4px;
-                                    Text { text: "40°C · " + root.tuning-fan-p1-pwm + "%"; font-family: "monospace"; font-size: 11px; color: Theme.text-secondary; }
-                                    Slider { minimum: 0; maximum: 100; value: root.tuning-fan-p1-pwm; changed(v) => { root.tuning-fan-p1-pwm = Math.round(v); } }
+                            // Max Core Clock Cap (UV) control (NVIDIA locked max clock cap)
+                            if root.tuning-is-nvidia : VerticalLayout {
+                                width: 100%;
+                                min-width: 0px;
+                                spacing: 6px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    CheckBox {
+                                        text: I18n.gpu-tuning-vf-max-cap;
+                                        checked <=> root.tuning-vf-cap-enabled;
+                                    }
+                                    Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                                    Text {
+                                        text: root.tuning-vf-cap-enabled ? root.tuning-vf-max-clock-mhz + " MHz" : I18n.gpu-tuning-vf-auto;
+                                        font-family: "monospace";
+                                        font-size: 12px;
+                                        color: root.tuning-vf-cap-enabled ? Theme.text-primary : Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
                                 }
-                                VerticalLayout {
-                                    horizontal-stretch: 1; spacing: 4px;
-                                    Text { text: "55°C · " + root.tuning-fan-p2-pwm + "%"; font-family: "monospace"; font-size: 11px; color: Theme.text-secondary; }
-                                    Slider { minimum: 0; maximum: 100; value: root.tuning-fan-p2-pwm; changed(v) => { root.tuning-fan-p2-pwm = Math.round(v); } }
+                                HorizontalLayout {
+                                    spacing: 10px;
+                                    Slider {
+                                        min-width: 0px;
+                                        preferred-width: 0px;
+                                        horizontal-stretch: 1;
+                                        enabled: root.tuning-vf-cap-enabled;
+                                        minimum: 1200;
+                                        maximum: 3100;
+                                        value: root.tuning-vf-max-clock-mhz;
+                                        changed(v) => { root.tuning-vf-max-clock-mhz = Math.round(v / 15) * 15; }
+                                    }
                                 }
+                            }
+
+                            // Dedicated Fan Curve Panel
+                            Rectangle {
+                                width: 100%;
+                                min-width: 0px;
+                                background: Theme.bg-app.with-alpha(0.45);
+                                border-radius: Theme.radius-sm;
+                                border-width: 1px;
+                                border-color: Theme.border-subtle;
+                                clip: true;
+
                                 VerticalLayout {
-                                    horizontal-stretch: 1; spacing: 4px;
-                                    Text { text: "70°C · " + root.tuning-fan-p3-pwm + "%"; font-family: "monospace"; font-size: 11px; color: Theme.text-secondary; }
-                                    Slider { minimum: 0; maximum: 100; value: root.tuning-fan-p3-pwm; changed(v) => { root.tuning-fan-p3-pwm = Math.round(v); } }
-                                }
-                                VerticalLayout {
-                                    horizontal-stretch: 1; spacing: 4px;
-                                    Text { text: "82°C · " + root.tuning-fan-p4-pwm + "%"; font-family: "monospace"; font-size: 11px; color: Theme.text-secondary; }
-                                    Slider { minimum: 0; maximum: 100; value: root.tuning-fan-p4-pwm; changed(v) => { root.tuning-fan-p4-pwm = Math.round(v); } }
+                                    width: 100%;
+                                    min-width: 0px;
+                                    padding: 12px;
+                                    spacing: 8px;
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        CheckBox {
+                                            text: I18n.gpu-tuning-fan-curve + " (40°C / 55°C / 70°C / 82°C)";
+                                            checked <=> root.tuning-fan-enabled;
+                                        }
+                                        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                                    }
+
+                                    if root.tuning-fan-enabled : HorizontalLayout {
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            min-width: 0px; horizontal-stretch: 1; spacing: 4px;
+                                            Text { text: "40°C · " + root.tuning-fan-p1-pwm + "%"; font-family: "monospace"; font-size: 11px; color: Theme.text-secondary; overflow: elide; }
+                                            Slider { min-width: 0px; preferred-width: 0px; minimum: 0; maximum: 100; value: root.tuning-fan-p1-pwm; changed(v) => { root.tuning-fan-p1-pwm = Math.round(v); } }
+                                        }
+                                        VerticalLayout {
+                                            min-width: 0px; horizontal-stretch: 1; spacing: 4px;
+                                            Text { text: "55°C · " + root.tuning-fan-p2-pwm + "%"; font-family: "monospace"; font-size: 11px; color: Theme.text-secondary; overflow: elide; }
+                                            Slider { min-width: 0px; preferred-width: 0px; minimum: 0; maximum: 100; value: root.tuning-fan-p2-pwm; changed(v) => { root.tuning-fan-p2-pwm = Math.round(v); } }
+                                        }
+                                        VerticalLayout {
+                                            min-width: 0px; horizontal-stretch: 1; spacing: 4px;
+                                            Text { text: "70°C · " + root.tuning-fan-p3-pwm + "%"; font-family: "monospace"; font-size: 11px; color: Theme.text-secondary; overflow: elide; }
+                                            Slider { min-width: 0px; preferred-width: 0px; minimum: 0; maximum: 100; value: root.tuning-fan-p3-pwm; changed(v) => { root.tuning-fan-p3-pwm = Math.round(v); } }
+                                        }
+                                        VerticalLayout {
+                                            min-width: 0px; horizontal-stretch: 1; spacing: 4px;
+                                            Text { text: "82°C · " + root.tuning-fan-p4-pwm + "%"; font-family: "monospace"; font-size: 11px; color: Theme.text-secondary; overflow: elide; }
+                                            Slider { min-width: 0px; preferred-width: 0px; minimum: 0; maximum: 100; value: root.tuning-fan-p4-pwm; changed(v) => { root.tuning-fan-p4-pwm = Math.round(v); } }
+                                        }
+                                    }
+
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        Button { text: I18n.gpu-fan-apply; enabled: root.tuning-fan-enabled; primary: root.tuning-fan-enabled; clicked => { root.tuning-fan-apply(); } }
+                                        Button { text: I18n.gpu-fan-auto; clicked => { root.tuning-fan-reset(); } }
+                                        Rectangle { horizontal-stretch: 1; min-width: 0px; }
+                                    }
+
+                                    if root.tuning-fan-status != "" : Text {
+                                        text: root.tuning-fan-status;
+                                        color: root.tuning-fan-error ? Theme.accent-red : Theme.accent-emerald;
+                                        font-size: 11px;
+                                        wrap: word-wrap;
+                                    }
                                 }
                             }
 
@@ -422,7 +512,7 @@ export component GpuPage inherits Rectangle {
                                 Button { text: I18n.gpu-tuning-apply; primary: true; clicked => { root.tuning-apply(); } }
                                 Button { text: I18n.gpu-tuning-reset; clicked => { root.tuning-reset(); } }
                                 Button { text: I18n.gpu-tuning-save; clicked => { root.tuning-save(); } }
-                                Rectangle { horizontal-stretch: 1; }
+                                Rectangle { horizontal-stretch: 1; min-width: 0px; }
                             }
 
                             if root.tuning-status != "" : Text {
