@@ -7,9 +7,7 @@ use crate::benchmarks::{
     run_disk_benchmark, run_ram_benchmark, BenchmarkError, BenchmarkProgress, DiskBenchmarkConfig,
     DiskBenchmarkResult, RamBenchmarkConfig, RamBenchmarkResult,
 };
-use crate::models::telemetry::{
-    CpuTelemetry, MemoryTelemetry, StorageDeviceTelemetry, SystemInfo,
-};
+use crate::models::telemetry::{CpuTelemetry, MemoryTelemetry, StorageDeviceTelemetry, SystemInfo};
 use crate::monitoring::extended::Sensor;
 use crate::monitoring::processes::{Process, ProcessActionError, ProcessKey};
 

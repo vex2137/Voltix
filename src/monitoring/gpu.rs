@@ -31,14 +31,12 @@ impl GpuMonitor {
         ];
 
         #[cfg(target_os = "windows")]
-        let providers: Vec<Box<dyn GpuProvider>> = vec![Box::new(
-            crate::platform::windows::WindowsGpuProvider,
-        )];
+        let providers: Vec<Box<dyn GpuProvider>> =
+            vec![Box::new(crate::platform::windows::WindowsGpuProvider)];
 
         #[cfg(target_os = "android")]
-        let providers: Vec<Box<dyn GpuProvider>> = vec![Box::new(
-            crate::platform::android::AndroidGpuProvider,
-        )];
+        let providers: Vec<Box<dyn GpuProvider>> =
+            vec![Box::new(crate::platform::android::AndroidGpuProvider)];
 
         #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "android")))]
         let providers: Vec<Box<dyn GpuProvider>> = Vec::new();

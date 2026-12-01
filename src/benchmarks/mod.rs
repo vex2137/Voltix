@@ -69,15 +69,11 @@ impl AlignedBuffer {
     }
 
     pub fn as_u64_slice(&self) -> &[u64] {
-        unsafe {
-            std::slice::from_raw_parts(self.ptr as *const u64, self.layout.size() / 8)
-        }
+        unsafe { std::slice::from_raw_parts(self.ptr as *const u64, self.layout.size() / 8) }
     }
 
     pub fn as_u64_mut_slice(&mut self) -> &mut [u64] {
-        unsafe {
-            std::slice::from_raw_parts_mut(self.ptr as *mut u64, self.layout.size() / 8)
-        }
+        unsafe { std::slice::from_raw_parts_mut(self.ptr as *mut u64, self.layout.size() / 8) }
     }
 }
 
@@ -183,7 +179,9 @@ where
     F: FnMut(BenchmarkProgress),
 {
     if config.file_size_mib == 0 {
-        return Err(BenchmarkError::InvalidConfig("file_size_mib must be > 0".into()));
+        return Err(BenchmarkError::InvalidConfig(
+            "file_size_mib must be > 0".into(),
+        ));
     }
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)

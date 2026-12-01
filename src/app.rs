@@ -719,10 +719,22 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                     enabled: win.get_gpu_tuning_fan_enabled(),
                     hysteresis_c: 3,
                     points: vec![
-                        FanCurvePoint { temp_c: 40, pwm_percent: win.get_gpu_tuning_fan_p1_pwm().clamp(0, 100) as u32 },
-                        FanCurvePoint { temp_c: 55, pwm_percent: win.get_gpu_tuning_fan_p2_pwm().clamp(0, 100) as u32 },
-                        FanCurvePoint { temp_c: 70, pwm_percent: win.get_gpu_tuning_fan_p3_pwm().clamp(0, 100) as u32 },
-                        FanCurvePoint { temp_c: 82, pwm_percent: win.get_gpu_tuning_fan_p4_pwm().clamp(0, 100) as u32 },
+                        FanCurvePoint {
+                            temp_c: 40,
+                            pwm_percent: win.get_gpu_tuning_fan_p1_pwm().clamp(0, 100) as u32,
+                        },
+                        FanCurvePoint {
+                            temp_c: 55,
+                            pwm_percent: win.get_gpu_tuning_fan_p2_pwm().clamp(0, 100) as u32,
+                        },
+                        FanCurvePoint {
+                            temp_c: 70,
+                            pwm_percent: win.get_gpu_tuning_fan_p3_pwm().clamp(0, 100) as u32,
+                        },
+                        FanCurvePoint {
+                            temp_c: 82,
+                            pwm_percent: win.get_gpu_tuning_fan_p4_pwm().clamp(0, 100) as u32,
+                        },
                     ],
                 }),
             }
@@ -778,7 +790,9 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
         {
             let weak = window.as_weak();
             window.on_gpu_tuning_apply(move || {
-                let Some(win) = weak.upgrade() else { return; };
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
                 let profile = build_profile(&win);
                 let weak_bg = weak.clone();
                 thread::spawn(move || {
@@ -808,7 +822,9 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
         {
             let weak = window.as_weak();
             window.on_gpu_tuning_reset(move || {
-                let Some(win) = weak.upgrade() else { return; };
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
                 let gpu_id = win.get_selected_gpu().id.to_string();
                 let weak_bg = weak.clone();
                 thread::spawn(move || {
@@ -841,7 +857,9 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
         {
             let weak = window.as_weak();
             window.on_gpu_tuning_save(move || {
-                let Some(win) = weak.upgrade() else { return; };
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
                 let profile = build_profile(&win);
                 if let Some(path) = default_profiles_path() {
                     let mut map = load_profiles(&path);
@@ -867,7 +885,9 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
         ] {
             let weak = window.as_weak();
             register(&window, move || {
-                let Some(win) = weak.upgrade() else { return; };
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
                 let gpu_id = win.get_selected_gpu().id.to_string();
                 let config = if is_uv {
                     AutoTuneConfig::safe_undervolt()
@@ -889,7 +909,8 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                                     if let Some(vo) = report.confirmed_profile.voltage_offset_mv {
                                         w.set_gpu_tuning_voltage_offset_mv(vo);
                                     }
-                                    if let Some(co) = report.confirmed_profile.core_clock_offset_mhz {
+                                    if let Some(co) = report.confirmed_profile.core_clock_offset_mhz
+                                    {
                                         w.set_gpu_tuning_core_offset_mhz(co);
                                     }
                                     if let Some(path) = default_profiles_path() {
@@ -1012,24 +1033,30 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             let shared_c = shared.clone();
             let weak = window.as_weak();
             window.on_run_disk_benchmark(move |mount_idx, size_idx| {
-                let Some(win) = weak.upgrade() else { return; };
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
                 if win.get_bench_running() {
                     return;
                 }
                 let mount_path = shared_c
                     .lock()
                     .ok()
-                    .and_then(|s| s.latest_snapshot.as_ref().and_then(|snap| {
-                        snap.storage
-                            .get(mount_idx.max(0) as usize)
-                            .map(|d| PathBuf::from(&d.mount_point))
-                    }))
+                    .and_then(|s| {
+                        s.latest_snapshot.as_ref().and_then(|snap| {
+                            snap.storage
+                                .get(mount_idx.max(0) as usize)
+                                .map(|d| PathBuf::from(&d.mount_point))
+                        })
+                    })
                     .unwrap_or_else(std::env::temp_dir);
 
                 cancel.store(false, Ordering::SeqCst);
                 win.set_bench_running(true);
                 win.set_bench_progress(1.0);
-                win.set_bench_status(format!("Starting disk benchmark on {}…", mount_path.display()).into());
+                win.set_bench_status(
+                    format!("Starting disk benchmark on {}…", mount_path.display()).into(),
+                );
                 update_vec_model(win.get_bench_results(), Vec::new());
 
                 let cancel_bg = cancel.clone();
@@ -1060,7 +1087,11 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
                                             "Disk benchmark done ({}, {} MiB, {}).",
                                             r.mount_point,
                                             r.file_size_mib,
-                                            if r.used_direct_io { "O_DIRECT" } else { "sync_all" }
+                                            if r.used_direct_io {
+                                                "O_DIRECT"
+                                            } else {
+                                                "sync_all"
+                                            }
                                         )
                                         .into(),
                                     );
@@ -1111,7 +1142,9 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
             let shared_c = shared.clone();
             let weak = window.as_weak();
             window.on_run_ram_benchmark(move |size_idx| {
-                let Some(win) = weak.upgrade() else { return; };
+                let Some(win) = weak.upgrade() else {
+                    return;
+                };
                 if win.get_bench_running() {
                     return;
                 }
@@ -2164,9 +2197,10 @@ fn gpu_to_ui_item(gpu: &GpuTelemetry, loc: &Localizer, temp_unit: TemperatureUni
     let (power_limit_text, power_limit_status) =
         format_metric_str(&gpu.power_limit_watts, loc, |w| format!("{w:.0} W"));
     let (fan_text, fan_status) = match (&gpu.fan_speed_percent, &gpu.fan_rpm) {
-        (crate::models::metrics::MetricValue::Available(p), crate::models::metrics::MetricValue::Available(rpm)) => {
-            (SharedString::from(format!("{p}% · {rpm} RPM")), 0)
-        }
+        (
+            crate::models::metrics::MetricValue::Available(p),
+            crate::models::metrics::MetricValue::Available(rpm),
+        ) => (SharedString::from(format!("{p}% · {rpm} RPM")), 0),
         (crate::models::metrics::MetricValue::Available(p), _) => {
             (SharedString::from(format!("{p}%")), 0)
         }

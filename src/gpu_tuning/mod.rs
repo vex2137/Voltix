@@ -77,10 +77,22 @@ impl Default for FanCurveConfig {
             enabled: false,
             hysteresis_c: 3,
             points: vec![
-                FanCurvePoint { temp_c: 40, pwm_percent: 30 },
-                FanCurvePoint { temp_c: 55, pwm_percent: 50 },
-                FanCurvePoint { temp_c: 70, pwm_percent: 75 },
-                FanCurvePoint { temp_c: 82, pwm_percent: 100 },
+                FanCurvePoint {
+                    temp_c: 40,
+                    pwm_percent: 30,
+                },
+                FanCurvePoint {
+                    temp_c: 55,
+                    pwm_percent: 50,
+                },
+                FanCurvePoint {
+                    temp_c: 70,
+                    pwm_percent: 75,
+                },
+                FanCurvePoint {
+                    temp_c: 82,
+                    pwm_percent: 100,
+                },
             ],
         }
     }
@@ -221,14 +233,20 @@ pub fn validate_profile(
     }
     if let Some(curve) = &profile.fan_curve {
         if curve.hysteresis_c > 15 {
-            return Err(TuningValidationError::InvalidFanCurve("hysteresis exceeds 15 C"));
+            return Err(TuningValidationError::InvalidFanCurve(
+                "hysteresis exceeds 15 C",
+            ));
         }
         if curve.enabled {
             if !limits.supports_fan_curve {
-                return Err(TuningValidationError::InvalidFanCurve("fan control unsupported"));
+                return Err(TuningValidationError::InvalidFanCurve(
+                    "fan control unsupported",
+                ));
             }
             if curve.points.len() < 2 {
-                return Err(TuningValidationError::InvalidFanCurve("need at least 2 points"));
+                return Err(TuningValidationError::InvalidFanCurve(
+                    "need at least 2 points",
+                ));
             }
             for win in curve.points.windows(2) {
                 if win[0].temp_c >= win[1].temp_c {
@@ -280,7 +298,8 @@ pub fn evaluate_fan_curve(
         if temp_c >= a.temp_c as f64 && temp_c <= b.temp_c as f64 {
             let span = (b.temp_c - a.temp_c).max(1) as f64;
             let t = (temp_c - a.temp_c as f64) / span;
-            let interpolated = a.pwm_percent as f64 + t * (b.pwm_percent as f64 - a.pwm_percent as f64);
+            let interpolated =
+                a.pwm_percent as f64 + t * (b.pwm_percent as f64 - a.pwm_percent as f64);
             return interpolated.round().clamp(0.0, 100.0) as u32;
         }
     }
@@ -375,7 +394,9 @@ pub fn compute_stability_checksum(seed: u64, iterations: usize) -> u64 {
     for i in 0..iterations {
         let x = (i as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         acc = acc.rotate_left(13) ^ x;
-        acc = acc.wrapping_mul(0x94D0_49BB_1331_11EB).wrapping_add(i as u64);
+        acc = acc
+            .wrapping_mul(0x94D0_49BB_1331_11EB)
+            .wrapping_add(i as u64);
     }
     std::hint::black_box(acc)
 }
@@ -436,7 +457,9 @@ where
                 mode: config.mode,
                 steps_tested,
                 reverted: true,
-                reason: format!("Driver rejected step {step} ({err}); reverted to last stable profile"),
+                reason: format!(
+                    "Driver rejected step {step} ({err}); reverted to last stable profile"
+                ),
                 confirmed_profile: last_stable,
             };
         }
@@ -444,8 +467,8 @@ where
         steps_tested = step;
         let reading = sample();
         let thermal_breach = reading.temp_c > config.max_temp_c;
-        let clock_drop = baseline_clock > 0
-            && (reading.clock_mhz as f64) < (baseline_clock as f64 * 0.85);
+        let clock_drop =
+            baseline_clock > 0 && (reading.clock_mhz as f64) < (baseline_clock as f64 * 0.85);
         if !reading.driver_ok || !reading.checksum_ok || thermal_breach || clock_drop {
             let _ = apply(&last_stable);
             let cause = if !reading.driver_ok {
@@ -511,10 +534,19 @@ pub fn save_profiles(
 #[serde(tag = "method", content = "params")]
 pub enum RpcRequest {
     Ping,
-    QueryLimits { gpu_id: String },
-    ApplyProfile { profile: GpuTuningProfile },
-    ResetGpu { gpu_id: String },
-    StartAutoTune { gpu_id: String, config: AutoTuneConfig },
+    QueryLimits {
+        gpu_id: String,
+    },
+    ApplyProfile {
+        profile: GpuTuningProfile,
+    },
+    ResetGpu {
+        gpu_id: String,
+    },
+    StartAutoTune {
+        gpu_id: String,
+        config: AutoTuneConfig,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -549,7 +581,9 @@ pub mod client {
         stream
             .write_all(payload.as_bytes())
             .map_err(|e| format!("IPC write failed: {e}"))?;
-        stream.flush().map_err(|e| format!("IPC flush failed: {e}"))?;
+        stream
+            .flush()
+            .map_err(|e| format!("IPC flush failed: {e}"))?;
 
         let mut line = String::new();
         let mut reader = BufReader::new(stream);
@@ -623,9 +657,18 @@ mod tests {
             enabled: true,
             hysteresis_c: 4,
             points: vec![
-                FanCurvePoint { temp_c: 40, pwm_percent: 20 },
-                FanCurvePoint { temp_c: 60, pwm_percent: 60 },
-                FanCurvePoint { temp_c: 80, pwm_percent: 100 },
+                FanCurvePoint {
+                    temp_c: 40,
+                    pwm_percent: 20,
+                },
+                FanCurvePoint {
+                    temp_c: 60,
+                    pwm_percent: 60,
+                },
+                FanCurvePoint {
+                    temp_c: 80,
+                    pwm_percent: 100,
+                },
             ],
         };
         assert_eq!(evaluate_fan_curve(&curve, 30.0, None, None), 20);

@@ -4,9 +4,7 @@
 
 use std::time::Instant;
 
-use crate::models::telemetry::{
-    CpuTelemetry, MemoryTelemetry, StorageDeviceTelemetry, SystemInfo,
-};
+use crate::models::telemetry::{CpuTelemetry, MemoryTelemetry, StorageDeviceTelemetry, SystemInfo};
 use crate::monitoring::cpu::CpuMonitor;
 use crate::monitoring::disk::DiskMonitor;
 use crate::monitoring::extended::{ExtendedMonitor, Sensor};

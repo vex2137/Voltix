@@ -83,7 +83,8 @@ mod daemon {
                             if !state.curve.enabled {
                                 continue;
                             }
-                            if let Some(temp_c) = read_temp_c(&state.hwmon_dir.join("temp1_input")) {
+                            if let Some(temp_c) = read_temp_c(&state.hwmon_dir.join("temp1_input"))
+                            {
                                 let target_pct = evaluate_fan_curve(
                                     &state.curve,
                                     temp_c,
@@ -92,12 +93,11 @@ mod daemon {
                                 );
                                 let pwm_raw = ((target_pct as f64 / 100.0) * 255.0)
                                     .round()
-                                    .clamp(0.0, 255.0) as u32;
+                                    .clamp(0.0, 255.0)
+                                    as u32;
                                 let _ = fs::write(state.hwmon_dir.join("pwm1_enable"), "1\n");
-                                let _ = fs::write(
-                                    state.hwmon_dir.join("pwm1"),
-                                    format!("{pwm_raw}\n"),
-                                );
+                                let _ =
+                                    fs::write(state.hwmon_dir.join("pwm1"), format!("{pwm_raw}\n"));
                                 state.last_temp_c = Some(temp_c);
                                 state.last_pwm = Some(target_pct);
                             }
@@ -145,10 +145,7 @@ mod daemon {
         }
     }
 
-    fn dispatch(
-        req: RpcRequest,
-        fans: &Arc<Mutex<HashMap<String, FanCurveState>>>,
-    ) -> RpcResponse {
+    fn dispatch(req: RpcRequest, fans: &Arc<Mutex<HashMap<String, FanCurveState>>>) -> RpcResponse {
         match req {
             RpcRequest::Ping => RpcResponse::Pong {
                 version: env!("CARGO_PKG_VERSION").to_string(),
@@ -165,9 +162,7 @@ mod daemon {
                 Ok(message) => RpcResponse::Applied { message },
                 Err(message) => RpcResponse::Error { message },
             },
-            RpcRequest::StartAutoTune { gpu_id, config } => {
-                run_autotune_hw(&gpu_id, &config, fans)
-            }
+            RpcRequest::StartAutoTune { gpu_id, config } => run_autotune_hw(&gpu_id, &config, fans),
         }
     }
 

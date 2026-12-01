@@ -144,8 +144,9 @@ impl NvmlProvider {
                 Err(err) => map_nvml_error(&err),
             };
 
-            let fan_rpm = read_hwmon_fan_rpm_fallback(hwmon_dir.as_deref())
-                .unwrap_or_else(|| MetricValue::Unsupported("Fan RPM not exposed by NVML/hwmon".into()));
+            let fan_rpm = read_hwmon_fan_rpm_fallback(hwmon_dir.as_deref()).unwrap_or_else(|| {
+                MetricValue::Unsupported("Fan RPM not exposed by NVML/hwmon".into())
+            });
 
             let pcie_link = match (
                 device.current_pcie_link_gen(),
@@ -156,8 +157,12 @@ impl NvmlProvider {
                 }
                 _ => pci_slot
                     .as_deref()
-                    .map(|slot| read_pcie_link_sysfs(&PathBuf::from("/sys/bus/pci/devices").join(slot)))
-                    .unwrap_or_else(|| MetricValue::Unsupported("PCIe link info unavailable".into())),
+                    .map(|slot| {
+                        read_pcie_link_sysfs(&PathBuf::from("/sys/bus/pci/devices").join(slot))
+                    })
+                    .unwrap_or_else(|| {
+                        MetricValue::Unsupported("PCIe link info unavailable".into())
+                    }),
             };
 
             let hotspot_temperature_celsius =

@@ -133,11 +133,7 @@ mod native {
     }
 
     extern "system" {
-        fn GetSystemTimes(
-            idle: *mut FileTime,
-            kernel: *mut FileTime,
-            user: *mut FileTime,
-        ) -> i32;
+        fn GetSystemTimes(idle: *mut FileTime, kernel: *mut FileTime, user: *mut FileTime) -> i32;
         fn GlobalMemoryStatusEx(buf: *mut MemoryStatusEx) -> i32;
         fn GetTickCount64() -> u64;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut std::ffi::c_void;
@@ -177,8 +173,11 @@ mod native {
         }
 
         fn collect_cpu(&mut self) -> CpuTelemetry {
-            let (mut idle, mut kernel, mut user) =
-                (FileTime::default(), FileTime::default(), FileTime::default());
+            let (mut idle, mut kernel, mut user) = (
+                FileTime::default(),
+                FileTime::default(),
+                FileTime::default(),
+            );
             let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) } != 0;
             let curr = (idle.as_u64(), kernel.as_u64(), user.as_u64());
             let overall = if ok {
@@ -198,7 +197,9 @@ mod native {
                 model_name: MetricValue::Unavailable("Win32 CPU".into()),
                 vendor: MetricValue::Unavailable("Win32".into()),
                 architecture: std::env::consts::ARCH.to_string(),
-                physical_cores: MetricValue::Unavailable("Requires Win32 GetLogicalProcessorInformationEx".into()),
+                physical_cores: MetricValue::Unavailable(
+                    "Requires Win32 GetLogicalProcessorInformationEx".into(),
+                ),
                 logical_cores: MetricValue::Available(logical),
                 utilization_scope: CpuUtilizationScope::SystemWide,
                 overall_utilization: overall,
@@ -206,7 +207,9 @@ mod native {
                 per_core_utilization: Vec::new(),
                 average_frequency_mhz: MetricValue::Unavailable("Requires PDH counter".into()),
                 per_core_frequency_mhz: Vec::new(),
-                temperature_celsius: MetricValue::Unsupported("Requires LibreHardwareMonitor WMI".into()),
+                temperature_celsius: MetricValue::Unsupported(
+                    "Requires LibreHardwareMonitor WMI".into(),
+                ),
             }
         }
 
@@ -247,8 +250,12 @@ mod native {
                     total_bytes: MetricValue::Unavailable("GlobalMemoryStatusEx failed".into()),
                     used_bytes: MetricValue::Unavailable("GlobalMemoryStatusEx failed".into()),
                     available_bytes: MetricValue::Unavailable("GlobalMemoryStatusEx failed".into()),
-                    utilization_percent: MetricValue::Unavailable("GlobalMemoryStatusEx failed".into()),
-                    swap_total_bytes: MetricValue::Unavailable("GlobalMemoryStatusEx failed".into()),
+                    utilization_percent: MetricValue::Unavailable(
+                        "GlobalMemoryStatusEx failed".into(),
+                    ),
+                    swap_total_bytes: MetricValue::Unavailable(
+                        "GlobalMemoryStatusEx failed".into(),
+                    ),
                     swap_used_bytes: MetricValue::Unavailable("GlobalMemoryStatusEx failed".into()),
                 }
             }

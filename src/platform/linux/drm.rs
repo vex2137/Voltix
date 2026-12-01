@@ -156,8 +156,7 @@ fn read_card_telemetry(
         GpuVendor::Amd => read_amd_telemetry(card, driver_version),
         GpuVendor::Intel => read_intel_telemetry(card, driver_version, energy_prev, now),
         _ => {
-            let (power_draw_watts, power_limit_watts) =
-                read_hwmon_power(card.hwmon_dir.as_deref());
+            let (power_draw_watts, power_limit_watts) = read_hwmon_power(card.hwmon_dir.as_deref());
             GpuTelemetry {
                 id: format!("drm:{}", card.card_name),
                 name: card.display_name.clone(),
@@ -664,7 +663,10 @@ mod tests {
     #[test]
     fn computes_intel_energy_delta_watts() {
         // 30_000_000 uJ over 2.0s == 15.0 W
-        assert_eq!(energy_uj_delta_to_watts(10_000_000, 40_000_000, 2.0), Some(15.0));
+        assert_eq!(
+            energy_uj_delta_to_watts(10_000_000, 40_000_000, 2.0),
+            Some(15.0)
+        );
         assert_eq!(energy_uj_delta_to_watts(40_000_000, 10_000_000, 2.0), None);
         assert_eq!(energy_uj_delta_to_watts(10, 20, 0.0), None);
     }
