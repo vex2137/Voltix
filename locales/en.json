@@ -79,6 +79,8 @@
   "gpu_tuning_vf_auto": "Auto / Unlimited",
   "gpu_tuning_connected": "Connected to voltixd.",
   "gpu_tuning_unavailable": "voltixd unavailable at {socket}. Start voltixd via pkexec or systemd.",
+  "gpu_tuning_flatpak_unavailable": "Running in Flatpak: voltixd was not found at {socket}. Install and start voltixd on the host (systemd or pkexec), then reconnect.",
+  "gpu_tuning_linux_only": "GPU tuning via voltixd is supported on Linux only. Monitoring remains active.",
   "gpu_tuning_eperm": "Permission denied accessing {socket} (EPERM). Ensure your user is in the wheel/sudo group and restart voltixd.",
   "gpu_tuning_autotune_running": "Running guarded Auto-Tune via voltixd…",
   "gpu_tuning_saved": "Saved GPU profile to",

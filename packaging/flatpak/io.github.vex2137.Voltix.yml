@@ -1,0 +1,54 @@
+id: io.github.vex2137.Voltix
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: voltix
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=all
+  - --filesystem=/sys:ro
+  - --filesystem=/run/voltixd.sock:rw
+  - --talk-name=org.freedesktop.Flatpak
+  - --env=VOLTIX_FLATPAK=1
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/voltix/cargo
+
+modules:
+  - name: voltix
+    buildsystem: simple
+    build-commands:
+      - |
+        mkdir -p "${CARGO_HOME}"
+        if [ -f .flatpak-cargo-config.toml ] && [ -d vendor ]; then
+          cp .flatpak-cargo-config.toml "${CARGO_HOME}/config.toml"
+          cargo build --release --bin voltix --frozen --offline
+        else
+          cargo build --release --bin voltix --locked
+        fi
+      - install -Dm755 target/release/voltix /app/bin/voltix
+      - install -Dm644 packaging/flatpak/io.github.vex2137.Voltix.desktop /app/share/applications/io.github.vex2137.Voltix.desktop
+      - install -Dm644 packaging/flatpak/io.github.vex2137.Voltix.metainfo.xml /app/share/metainfo/io.github.vex2137.Voltix.metainfo.xml
+      - install -Dm644 assets/icons/voltix.svg /app/share/icons/hicolor/scalable/apps/io.github.vex2137.Voltix.svg
+      - install -d /app/share/icons/hicolor/256x256/apps
+      - rsvg-convert -w 256 -h 256 assets/icons/voltix.svg -o /app/share/icons/hicolor/256x256/apps/io.github.vex2137.Voltix.png
+      - install -Dm644 LICENSE /app/share/licenses/io.github.vex2137.Voltix/LICENSE
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - target
+          - android
+          - AppDir
+          - squashfs-root
+          - flatpak-build
+          - flatpak-repo
+          - .flatpak-builder

@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.vex2137.Voltix</id>
+  <name>Voltix</name>
+  <summary>Native hardware monitoring, diagnostics, and telemetry application</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.vex2137">
+    <name>Voltix Contributors</name>
+  </developer>
+  <launchable type="desktop-id">io.github.vex2137.Voltix.desktop</launchable>
+  <description>
+    <p>
+      Voltix is a fast, native Rust and Slint hardware monitoring and diagnostics
+      application providing real-time CPU, multi-vendor GPU (NVIDIA NVML &amp; Linux DRM),
+      memory, storage, network, sensor, and process telemetry, along with Disk &amp; RAM
+      benchmarks and privilege-separated Linux GPU tuning via voltixd.
+    </p>
+  </description>
+  <url type="homepage">https://github.com/vex2137/Voltix</url>
+  <url type="bugtracker">https://github.com/vex2137/Voltix/issues</url>
+  <categories>
+    <category>System</category>
+    <category>Monitor</category>
+    <category>Utility</category>
+  </categories>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="1.0.0-rc.1" date="2026-12-01">
+      <description>
+        <p>
+          Release Candidate 1 with cross-platform Linux, Windows, Android, and Flatpak support,
+          multi-vendor GPU telemetry, Disk &amp; RAM benchmarks, and privilege-separated GPU tuning.
+        </p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -138,13 +138,15 @@ pub struct ExtendedMonitor {
     #[cfg(target_os = "android")]
     platform_time: Option<u64>,
     expensive_at: Option<Instant>,
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     processes_at: Option<Instant>,
     net: HashMap<String, (u64, u64)>,
     #[cfg(target_os = "linux")]
     disk: HashMap<String, (u64, u64)>,
     #[cfg(target_os = "linux")]
     process_monitor: super::processes::ProcessMonitor,
+    #[cfg(target_os = "windows")]
+    windows_processes: crate::platform::windows::WindowsProcessCollector,
     cached: Extended,
 }
 impl Default for ExtendedMonitor {
@@ -154,20 +156,22 @@ impl Default for ExtendedMonitor {
             #[cfg(target_os = "android")]
             platform_time: None,
             expensive_at: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             processes_at: None,
             net: HashMap::new(),
             #[cfg(target_os = "linux")]
             disk: HashMap::new(),
             #[cfg(target_os = "linux")]
             process_monitor: super::processes::ProcessMonitor::default(),
+            #[cfg(target_os = "windows")]
+            windows_processes: crate::platform::windows::WindowsProcessCollector::default(),
             cached: Extended::default(),
         }
     }
 }
 impl ExtendedMonitor {
     pub fn invalidate_processes(&mut self) {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
         {
             self.processes_at = None;
         }
@@ -204,6 +208,19 @@ impl ExtendedMonitor {
                 })
                 .collect();
             self.disk = next;
+        }
+        #[cfg(target_os = "windows")]
+        {
+            match crate::platform::windows::collect_windows_network_counters() {
+                Some(counters) => {
+                    self.cached.network_available = true;
+                    self.network(counters, seconds);
+                }
+                None => {
+                    self.cached.network_available = false;
+                }
+            }
+            self.cached.disk_available = false;
         }
         #[cfg(target_os = "android")]
         {
@@ -261,6 +278,10 @@ impl ExtendedMonitor {
                             .find_map(|v| v.strip_prefix("avg10=").and_then(|n| n.parse().ok()))
                     });
             }
+            #[cfg(target_os = "windows")]
+            {
+                self.cached.battery = crate::platform::windows::collect_windows_battery();
+            }
         }
         #[cfg(target_os = "linux")]
         {
@@ -293,7 +314,33 @@ impl ExtendedMonitor {
                 self.cached.process_details = None;
             }
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "windows")]
+        {
+            use crate::platform::ProcessCollector;
+            if want_processes {
+                if self
+                    .processes_at
+                    .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(2))
+                {
+                    self.processes_at = Some(now);
+                    let rows = self.windows_processes.sample_processes(selected);
+                    let count = rows.len() as u64;
+                    let threads: u64 = rows.iter().filter_map(|p| p.threads).sum();
+                    self.cached.process_count = Some(count);
+                    self.cached.thread_count = Some(threads);
+                    self.cached.processes_available = !rows.is_empty();
+                    self.cached.process_generation = self.cached.process_generation.wrapping_add(1);
+                    self.cached.processes = Arc::new(rows);
+                    self.cached.process_details = None;
+                }
+            } else {
+                self.processes_at = None;
+                self.cached.processes = Arc::default();
+                self.cached.processes_available = false;
+                self.cached.process_details = None;
+            }
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
         let _ = (want_processes, selected);
         self.cached.clone()
     }

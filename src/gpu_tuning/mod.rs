@@ -717,7 +717,18 @@ pub mod client {
     }
 
     /// Launches the privilege-separated `voltixd` helper via `pkexec` without elevating the GUI.
+    /// Inside a Flatpak sandbox, delegates to `flatpak-spawn --host pkexec voltixd`.
     pub fn launch_daemon_via_pkexec(socket_path: &Path) -> Result<std::process::Child, String> {
+        if crate::platform::is_flatpak() {
+            return std::process::Command::new("flatpak-spawn")
+                .arg("--host")
+                .arg("pkexec")
+                .arg("voltixd")
+                .arg("--socket")
+                .arg(socket_path)
+                .spawn()
+                .map_err(|e| e.to_string());
+        }
         let daemon_bin = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join("voltixd")))

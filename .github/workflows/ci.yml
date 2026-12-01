@@ -6,6 +6,8 @@ on:
       - main
       - master
       - feat/alpha4-performance-ui
+    tags:
+      - 'v*'
   pull_request:
   workflow_dispatch:
 
@@ -345,3 +347,159 @@ jobs:
             SHA256SUMS-android
           if-no-files-found: error
           retention-days: 14
+
+  windows-build-and-zip:
+    if: >-
+      github.ref_name != 'feat/alpha4-performance-ui' ||
+      (github.event_name != 'workflow_dispatch' &&
+       !(github.event_name == 'push' && contains(github.event.head_commit.message, '[alpha4-apk]')))
+    name: Windows x86_64 (MSVC Build, Test, ZIP)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install stable Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+          components: clippy
+
+      - name: Cache Cargo dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x86_64
+
+      - name: Run Clippy lints for Windows binary
+        run: cargo clippy --locked --bin voltix -- -D warnings
+
+      - name: Run unit tests on Windows
+        run: cargo test --locked --lib
+
+      - name: Build Windows release executable
+        run: cargo build --locked --release --bin voltix
+
+      - name: Package Windows ZIP archive
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $stage = "voltix-$version-windows-x86_64"
+          $zipName = "Voltix-$version-windows-x86_64.zip"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target\release\voltix.exe "$stage\voltix.exe"
+          Copy-Item LICENSE "$stage\LICENSE"
+          Copy-Item README.md "$stage\README.md"
+          Compress-Archive -Path "$stage\*" -DestinationPath $zipName -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zipName).Hash.ToLower()
+          "$hash  $zipName" | Out-File -FilePath SHA256SUMS-windows.txt -Encoding ascii
+          Write-Host "Packaged $zipName ($hash)"
+          echo "zip_name=$zipName" >> $env:GITHUB_OUTPUT
+        id: win_pkg
+
+      - name: Upload Voltix Windows ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: voltix-windows-x86_64
+          path: |
+            ${{ steps.win_pkg.outputs.zip_name }}
+            SHA256SUMS-windows.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  linux-flatpak:
+    if: >-
+      github.ref_name != 'feat/alpha4-performance-ui' ||
+      (github.event_name != 'workflow_dispatch' &&
+       !(github.event_name == 'push' && contains(github.event.head_commit.message, '[alpha4-apk]')))
+    name: Linux x86_64 (Flatpak Bundle)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Flatpak and validation tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            flatpak \
+            flatpak-builder \
+            desktop-file-utils \
+            appstream
+
+      - name: Validate Flatpak desktop entry and AppStream metainfo
+        run: |
+          desktop-file-validate packaging/flatpak/io.github.vex2137.Voltix.desktop
+          appstreamcli validate --no-net packaging/flatpak/io.github.vex2137.Voltix.metainfo.xml
+
+      - name: Install Freedesktop runtime, SDK, and Rust extension
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y flathub \
+            org.freedesktop.Platform//24.08 \
+            org.freedesktop.Sdk//24.08 \
+            org.freedesktop.Sdk.Extension.rust-stable//24.08
+
+      - name: Install stable Rust toolchain for vendoring
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Vendor Cargo dependencies for offline Flatpak build
+        run: cargo vendor --locked vendor > .flatpak-cargo-config.toml
+
+      - name: Build Flatpak and export single-file bundle
+        id: flatpak_pkg
+        run: |
+          VERSION="$(awk -F '"' '/^version = / { print $2; exit }' Cargo.toml)"
+          BUNDLE="Voltix-${VERSION}-x86_64.flatpak"
+          flatpak-builder --user --force-clean --repo=flatpak-repo flatpak-build \
+            packaging/flatpak/io.github.vex2137.Voltix.yml
+          flatpak build-bundle flatpak-repo "$BUNDLE" io.github.vex2137.Voltix \
+            --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo
+          sha256sum "$BUNDLE" > SHA256SUMS-flatpak.txt
+          ls -lh "$BUNDLE"
+          echo "bundle=$BUNDLE" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Voltix Flatpak bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: voltix-linux-flatpak
+          path: |
+            ${{ steps.flatpak_pkg.outputs.bundle }}
+            SHA256SUMS-flatpak.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  github-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish GitHub Release
+    needs:
+      - linux-build-and-appimage
+      - windows-build-and-zip
+      - linux-flatpak
+      - android-arm64-apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: List release assets
+        run: ls -lh release-assets
+
+      - name: Attach artifacts to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          files: |
+            release-assets/*.AppImage
+            release-assets/*.flatpak
+            release-assets/*.zip
+            release-assets/*.apk
+            release-assets/SHA256SUMS*

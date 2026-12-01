@@ -95,7 +95,12 @@ fn format_tuning_rpc_error(
     match err {
         RpcClientError::PermissionDenied(_) => loc.tr("gpu_tuning_eperm").replace("{socket}", sock),
         RpcClientError::Unavailable(_) => {
-            loc.tr("gpu_tuning_unavailable").replace("{socket}", sock)
+            let key = if crate::platform::is_flatpak() {
+                "gpu_tuning_flatpak_unavailable"
+            } else {
+                "gpu_tuning_unavailable"
+            };
+            loc.tr(key).replace("{socket}", sock)
         }
         RpcClientError::Protocol(msg) => msg,
     }
@@ -114,7 +119,7 @@ fn is_writable_dir(path: &std::path::Path) -> bool {
     }
     #[cfg(not(unix))]
     {
-        fs::metadata(path)
+        std::fs::metadata(path)
             .map(|m| !m.permissions().readonly())
             .unwrap_or(false)
     }
@@ -136,7 +141,10 @@ fn collect_writable_bench_mounts(
     for d in storage {
         push_unique(std::path::Path::new(&d.mount_point));
     }
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
+    if let Some(home) = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+    {
         push_unique(&home);
     }
     push_unique(&std::env::temp_dir());
@@ -234,7 +242,11 @@ pub fn run(config_override: Option<PathBuf>) -> Result<(), slint::PlatformError>
     window.set_proc_hide_kernel(settings.process_hide_kernel_threads);
     window.set_cc_updating(false);
     #[cfg(target_os = "linux")]
-    slint::set_xdg_app_id("voltix")?;
+    slint::set_xdg_app_id(if crate::platform::is_flatpak() {
+        "io.github.vex2137.Voltix"
+    } else {
+        "voltix"
+    })?;
     #[cfg(target_os = "linux")]
     {
         let root = std::env::var_os("XDG_CONFIG_HOME")
@@ -1854,6 +1866,11 @@ pub fn apply_i18n_to_window(window: &AppWindow, loc: &Localizer) {
     i18n.set_gpu_fan_apply(SharedString::from(loc.tr("gpu_fan_apply")));
     i18n.set_gpu_fan_auto(SharedString::from(loc.tr("gpu_fan_auto")));
     i18n.set_gpu_history_title(SharedString::from(loc.tr("gpu_history_title")));
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    {
+        window.set_gpu_tuning_error(false);
+        window.set_gpu_tuning_status(SharedString::from(loc.tr("gpu_tuning_linux_only")));
+    }
 
     i18n.set_mem_total(SharedString::from(loc.tr("mem_total")));
     i18n.set_mem_used(SharedString::from(loc.tr("mem_used")));

@@ -25,3 +25,9 @@ keystore.properties
 # Local test packaging
 /AppDir/
 /dist/
+/flatpak-build/
+/flatpak-repo/
+/.flatpak-builder/
+/.flatpak-cargo-config.toml
+/vendor/
+*.flatpak

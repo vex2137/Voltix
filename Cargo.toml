@@ -6,6 +6,7 @@ license = "MIT"
 description = "Native hardware monitoring, diagnostics, and telemetry application"
 repository = "https://github.com/vex2137/Voltix"
 readme = "README.md"
+default-run = "voltix"
 
 [lib]
 name = "voltix"
@@ -36,8 +37,23 @@ jni = "0.21.1"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 nvml-wrapper = "0.10"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Registry",
+    "Win32_Storage_FileSystem",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Power",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_ProcessStatus",
+] }
 
 [build-dependencies]
 slint-build = "1.9"

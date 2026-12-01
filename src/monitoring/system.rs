@@ -1,4 +1,4 @@
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "windows")))]
 use std::fs;
 
 use crate::models::metrics::MetricValue;
@@ -76,9 +76,19 @@ fn read_os_name() -> MetricValue<String> {
     {
         android_os_name()
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "windows")]
     {
-        match fs::read_to_string("/etc/os-release") {
+        crate::platform::windows::collect_windows_system_info().os_name
+    }
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
+    {
+        let content = if crate::platform::is_flatpak() {
+            fs::read_to_string("/run/host/etc/os-release")
+                .or_else(|_| fs::read_to_string("/etc/os-release"))
+        } else {
+            fs::read_to_string("/etc/os-release")
+        };
+        match content {
             Ok(content) => parse_os_release(&content)
                 .map(MetricValue::Available)
                 .unwrap_or_else(|| {
@@ -94,7 +104,11 @@ fn read_kernel_version() -> MetricValue<String> {
     {
         android_kernel_version()
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::platform::windows::collect_windows_system_info().kernel_version
+    }
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
     {
         match fs::read_to_string("/proc/sys/kernel/osrelease") {
             Ok(s) => {
@@ -115,7 +129,11 @@ fn read_hostname() -> MetricValue<String> {
     {
         android_device_name()
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::platform::windows::collect_windows_system_info().hostname
+    }
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
     {
         match fs::read_to_string("/proc/sys/kernel/hostname") {
             Ok(s) => {
@@ -145,7 +163,11 @@ fn read_uptime_seconds() -> MetricValue<u64> {
     {
         android_uptime_seconds()
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "windows")]
+    {
+        crate::platform::windows::collect_windows_system_info().uptime_seconds
+    }
+    #[cfg(not(any(target_os = "android", target_os = "windows")))]
     {
         match fs::read_to_string("/proc/uptime") {
             Ok(content) => parse_proc_uptime(&content)

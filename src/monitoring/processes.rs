@@ -420,7 +420,12 @@ pub fn terminate_process(key: ProcessKey) -> Result<(), ProcessActionError> {
     {
         linux::send_signal(key, libc::SIGTERM)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        use crate::platform::ProcessCollector;
+        crate::platform::windows::WindowsProcessCollector::default().terminate(key)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = key;
         Err(ProcessActionError::Unsupported)
@@ -432,7 +437,12 @@ pub fn kill_process(key: ProcessKey) -> Result<(), ProcessActionError> {
     {
         linux::send_signal(key, libc::SIGKILL)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        use crate::platform::ProcessCollector;
+        crate::platform::windows::WindowsProcessCollector::default().kill(key)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = key;
         Err(ProcessActionError::Unsupported)
@@ -444,7 +454,12 @@ pub fn set_process_nice(key: ProcessKey, nice: i32) -> Result<(), ProcessActionE
     {
         linux::set_priority(key, nice)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    {
+        use crate::platform::ProcessCollector;
+        crate::platform::windows::WindowsProcessCollector::default().set_nice(key, nice)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
     {
         let _ = (key, nice);
         Err(ProcessActionError::Unsupported)

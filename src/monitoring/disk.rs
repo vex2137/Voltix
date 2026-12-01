@@ -1,10 +1,10 @@
 use std::collections::BTreeMap;
 #[cfg(all(unix, not(target_os = "android")))]
 use std::ffi::CString;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "windows")))]
 use std::fs;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "windows")))]
 use crate::models::metrics::MetricValue;
 use crate::models::telemetry::StorageDeviceTelemetry;
 
@@ -53,11 +53,15 @@ impl DiskMonitor {
     }
 
     pub fn collect(&self) -> Vec<StorageDeviceTelemetry> {
+        #[cfg(target_os = "windows")]
+        {
+            crate::platform::windows::collect_windows_storage()
+        }
         #[cfg(target_os = "android")]
         {
             crate::platform::android::collect_android_storage()
         }
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(any(target_os = "android", target_os = "windows")))]
         {
             let Ok(mounts_raw) = fs::read_to_string("/proc/mounts") else {
                 return Vec::new();
@@ -195,7 +199,7 @@ fn query_mount_stats(entry: &MountEntry) -> Option<StorageDeviceTelemetry> {
     })
 }
 
-#[cfg(not(any(unix, target_os = "android")))]
+#[cfg(not(any(unix, target_os = "android", target_os = "windows")))]
 fn query_mount_stats(entry: &MountEntry) -> Option<StorageDeviceTelemetry> {
     Some(StorageDeviceTelemetry {
         device: entry.device.clone(),

@@ -79,6 +79,8 @@
   "gpu_tuning_vf_auto": "Auto / Bez limitu",
   "gpu_tuning_connected": "Połączono z voltixd.",
   "gpu_tuning_unavailable": "Usługa voltixd jest niedostępna ({socket}). Uruchom voltixd przez pkexec lub systemd.",
+  "gpu_tuning_flatpak_unavailable": "Uruchomiono w Flatpak: nie znaleziono usługi voltixd pod {socket}. Zainstaluj i uruchom voltixd na hoście (systemd lub pkexec), a następnie połącz się ponownie.",
+  "gpu_tuning_linux_only": "Strojenie GPU przez usługę voltixd jest obsługiwane tylko w systemie Linux. Monitorowanie pozostaje aktywne.",
   "gpu_tuning_eperm": "Brak uprawnień do gniazda {socket} (EPERM). Upewnij się, że należysz do grupy wheel/sudo i uruchom ponownie voltixd.",
   "gpu_tuning_autotune_running": "Trwa bezpieczne strojenie Auto-Tune przez voltixd…",
   "gpu_tuning_saved": "Zapisano profil GPU w",

@@ -524,6 +524,25 @@ export component GpuPage inherits Rectangle {
                         }
                     }
                 }
+                if !root.can-tune-gpu && root.tuning-status != "" : Card {
+                    width: 100%;
+                    min-width: 0px;
+
+                    VerticalLayout {
+                        width: 100%;
+                        min-width: 0px;
+                        padding: root.compact ? 12px : 16px;
+                        spacing: 6px;
+
+                        SectionTitle { text: I18n.gpu-tuning-title; }
+                        Text {
+                            text: root.tuning-status;
+                            color: Theme.text-muted;
+                            font-size: 12px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
             }
         }
     }

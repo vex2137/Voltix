@@ -1,7 +1,11 @@
+#[cfg(not(target_os = "windows"))]
 use std::fs;
+#[cfg(not(target_os = "windows"))]
 use std::io::ErrorKind;
 
-use crate::models::metrics::{MetricStatus, MetricValue};
+#[cfg(not(target_os = "windows"))]
+use crate::models::metrics::MetricStatus;
+use crate::models::metrics::MetricValue;
 use crate::models::telemetry::MemoryTelemetry;
 
 #[derive(Default)]
@@ -13,57 +17,69 @@ impl MemoryMonitor {
     }
 
     pub fn collect(&self) -> MemoryTelemetry {
-        #[cfg(target_os = "android")]
+        #[cfg(target_os = "windows")]
         {
-            let p = crate::platform::android_bridge::snapshot();
-            if let Some((total, available)) = p
-                .memory_total
-                .zip(p.memory_available)
-                .filter(|(t, a)| *t > 0 && a <= t)
-            {
-                return MemoryTelemetry {
-                    total_bytes: MetricValue::Available(total),
-                    available_bytes: MetricValue::Available(available),
-                    used_bytes: MetricValue::Available(total - available),
-                    utilization_percent: MetricValue::Available(
-                        (total - available) as f64 * 100.0 / total as f64,
-                    ),
-                    swap_total_bytes: MetricValue::Unsupported("ActivityManager".into()),
-                    swap_used_bytes: MetricValue::Unsupported("ActivityManager".into()),
-                    swap_utilization_percent: MetricValue::Unsupported("ActivityManager".into()),
-                };
-            }
+            crate::platform::windows::collect_windows_memory()
         }
-
-        match fs::read_to_string("/proc/meminfo") {
-            Ok(content) => parse_proc_meminfo(&content),
-            Err(err) => {
-                let status = if err.kind() == ErrorKind::PermissionDenied {
-                    MetricStatus::PermissionError
-                } else {
-                    MetricStatus::Unavailable
-                };
-                #[cfg(target_os = "android")]
+        #[cfg(not(target_os = "windows"))]
+        {
+            #[cfg(target_os = "android")]
+            {
+                let p = crate::platform::android_bridge::snapshot();
+                if let Some((total, available)) = p
+                    .memory_total
+                    .zip(p.memory_available)
+                    .filter(|(t, a)| *t > 0 && a <= t)
                 {
-                    let mut mem =
-                        unavailable_memory(status, &format!("Unable to read /proc/meminfo: {err}"));
-                    let mut info: libc::sysinfo = unsafe { std::mem::zeroed() };
-                    if unsafe { libc::sysinfo(&mut info) } == 0 && info.totalram > 0 {
-                        let unit = (info.mem_unit as u64).max(1);
-                        let total = (info.totalram as u64).saturating_mul(unit);
-                        mem.total_bytes = MetricValue::Available(total);
-                    }
-                    mem
+                    return MemoryTelemetry {
+                        total_bytes: MetricValue::Available(total),
+                        available_bytes: MetricValue::Available(available),
+                        used_bytes: MetricValue::Available(total - available),
+                        utilization_percent: MetricValue::Available(
+                            (total - available) as f64 * 100.0 / total as f64,
+                        ),
+                        swap_total_bytes: MetricValue::Unsupported("ActivityManager".into()),
+                        swap_used_bytes: MetricValue::Unsupported("ActivityManager".into()),
+                        swap_utilization_percent: MetricValue::Unsupported(
+                            "ActivityManager".into(),
+                        ),
+                    };
                 }
-                #[cfg(not(target_os = "android"))]
-                {
-                    unavailable_memory(status, &format!("Unable to read /proc/meminfo: {err}"))
+            }
+
+            match fs::read_to_string("/proc/meminfo") {
+                Ok(content) => parse_proc_meminfo(&content),
+                Err(err) => {
+                    let status = if err.kind() == ErrorKind::PermissionDenied {
+                        MetricStatus::PermissionError
+                    } else {
+                        MetricStatus::Unavailable
+                    };
+                    #[cfg(target_os = "android")]
+                    {
+                        let mut mem = unavailable_memory(
+                            status,
+                            &format!("Unable to read /proc/meminfo: {err}"),
+                        );
+                        let mut info: libc::sysinfo = unsafe { std::mem::zeroed() };
+                        if unsafe { libc::sysinfo(&mut info) } == 0 && info.totalram > 0 {
+                            let unit = (info.mem_unit as u64).max(1);
+                            let total = (info.totalram as u64).saturating_mul(unit);
+                            mem.total_bytes = MetricValue::Available(total);
+                        }
+                        mem
+                    }
+                    #[cfg(not(target_os = "android"))]
+                    {
+                        unavailable_memory(status, &format!("Unable to read /proc/meminfo: {err}"))
+                    }
                 }
             }
         }
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn map_metric_error<T>(status: MetricStatus, reason: &str) -> MetricValue<T> {
     match status {
         MetricStatus::PermissionError => MetricValue::PermissionError(reason.to_string()),
@@ -72,6 +88,7 @@ fn map_metric_error<T>(status: MetricStatus, reason: &str) -> MetricValue<T> {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn unavailable_memory(status: MetricStatus, reason: &str) -> MemoryTelemetry {
     MemoryTelemetry {
         total_bytes: map_metric_error(status, reason),

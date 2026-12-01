@@ -160,6 +160,20 @@ impl BenchmarkRunner for DefaultBenchmarkRunner {
     }
 }
 
+/// Returns `true` when Voltix is running inside a Linux Flatpak sandbox
+/// (detected via `/.flatpak-info` or `VOLTIX_FLATPAK=1`).
+pub fn is_flatpak() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::path::Path::new("/.flatpak-info").exists()
+            || std::env::var_os("VOLTIX_FLATPAK").is_some()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 pub fn detect_system_dark_mode() -> bool {
     #[cfg(target_os = "linux")]
     {

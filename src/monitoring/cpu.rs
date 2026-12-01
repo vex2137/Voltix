@@ -1,12 +1,17 @@
 use std::collections::{BTreeMap, HashSet};
+#[cfg(not(target_os = "windows"))]
 use std::fs;
+#[cfg(not(target_os = "windows"))]
 use std::io::ErrorKind;
+#[cfg(not(target_os = "windows"))]
 use std::path::Path;
 
 use std::time::Instant;
 
 use crate::models::metrics::MetricValue;
-use crate::models::telemetry::{CpuTelemetry, CpuUtilizationScope, LogicalCpuTelemetry};
+use crate::models::telemetry::CpuTelemetry;
+#[cfg(not(target_os = "windows"))]
+use crate::models::telemetry::{CpuUtilizationScope, LogicalCpuTelemetry};
 #[cfg(target_os = "android")]
 use crate::platform::android::{android_cpu_temperature, android_soc_model, android_soc_vendor};
 #[cfg(target_os = "linux")]
@@ -42,8 +47,13 @@ pub struct StaticCpuInfo {
 }
 
 pub struct CpuMonitor {
+    #[cfg(target_os = "windows")]
+    windows: crate::platform::windows::WindowsSystemCollector,
+    #[cfg(not(target_os = "windows"))]
     static_info: StaticCpuInfo,
+    #[cfg(not(target_os = "windows"))]
     prev_stat: Option<ProcStatSample>,
+    #[cfg(not(target_os = "windows"))]
     prev_proc_usage: Option<ProcessCpuSample>,
     #[cfg(target_os = "linux")]
     temp_sensor: Option<CpuTempSensor>,
@@ -64,26 +74,48 @@ impl CpuMonitor {
         self.prev_proc_usage = None;
     }
     pub fn new() -> Self {
-        let static_info = read_static_cpu_info();
-        // Capture initial /proc/stat and process CPU baselines so the first UI sample
-        // has a real delta after the brief warmup or first poll tick.
-        let prev_stat = fs::read_to_string("/proc/stat")
-            .ok()
-            .and_then(|s| parse_proc_stat(&s).ok());
-        let prev_proc_usage = read_process_cpu_sample();
+        #[cfg(target_os = "windows")]
+        {
+            Self {
+                windows: crate::platform::windows::WindowsSystemCollector::new(),
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let static_info = read_static_cpu_info();
+            // Capture initial /proc/stat and process CPU baselines so the first UI sample
+            // has a real delta after the brief warmup or first poll tick.
+            let prev_stat = fs::read_to_string("/proc/stat")
+                .ok()
+                .and_then(|s| parse_proc_stat(&s).ok());
+            let prev_proc_usage = read_process_cpu_sample();
 
-        Self {
-            static_info,
-            prev_stat,
-            prev_proc_usage,
-            #[cfg(target_os = "linux")]
-            temp_sensor: None,
-            #[cfg(target_os = "linux")]
-            temp_sensor_checked: false,
+            Self {
+                static_info,
+                prev_stat,
+                prev_proc_usage,
+                #[cfg(target_os = "linux")]
+                temp_sensor: None,
+                #[cfg(target_os = "linux")]
+                temp_sensor_checked: false,
+            }
         }
     }
 
     pub fn collect(&mut self) -> CpuTelemetry {
+        #[cfg(target_os = "windows")]
+        {
+            use crate::platform::SystemCollector;
+            self.windows.collect_cpu()
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.collect_unix()
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn collect_unix(&mut self) -> CpuTelemetry {
         let stat_read = fs::read_to_string("/proc/stat");
         let stat_perm_denied =
             matches!(&stat_read, Err(e) if e.kind() == ErrorKind::PermissionDenied);
@@ -222,6 +254,7 @@ impl CpuMonitor {
         }
     }
 
+    #[cfg(not(target_os = "windows"))]
     fn collect_cpu_temperature(&mut self) -> (MetricValue<f64>, Option<String>) {
         #[cfg(target_os = "linux")]
         {
@@ -273,7 +306,7 @@ fn read_process_cpu_sample() -> Option<ProcessCpuSample> {
     })
 }
 
-#[cfg(not(unix))]
+#[cfg(all(not(unix), not(target_os = "windows")))]
 fn read_process_cpu_sample() -> Option<ProcessCpuSample> {
     None
 }
@@ -464,6 +497,7 @@ fn normalize_cpu_vendor(raw: &str) -> String {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn read_sysfs_physical_cores(logical_count: usize) -> Option<usize> {
     let cpu_root = Path::new("/sys/devices/system/cpu");
     let mut pairs: HashSet<(String, String)> = HashSet::new();
@@ -483,6 +517,7 @@ fn read_sysfs_physical_cores(logical_count: usize) -> Option<usize> {
     }
 }
 
+#[cfg(not(target_os = "windows"))]
 fn read_static_cpu_info() -> StaticCpuInfo {
     let mut info = match fs::read_to_string("/proc/cpuinfo") {
         Ok(content) => parse_proc_cpuinfo(&content),
@@ -531,6 +566,7 @@ fn read_static_cpu_info() -> StaticCpuInfo {
     info
 }
 
+#[cfg(not(target_os = "windows"))]
 fn read_sysfs_cpu_frequencies(expected_cpus: usize) -> BTreeMap<usize, MetricValue<f64>> {
     let mut result = BTreeMap::new();
     let cpu_root = Path::new("/sys/devices/system/cpu");
@@ -568,6 +604,7 @@ fn read_sysfs_cpu_frequencies(expected_cpus: usize) -> BTreeMap<usize, MetricVal
     result
 }
 
+#[cfg(not(target_os = "windows"))]
 fn read_cpuinfo_average_mhz() -> MetricValue<f64> {
     let Ok(content) = fs::read_to_string("/proc/cpuinfo") else {
         return MetricValue::Unavailable("Unable to read /proc/cpuinfo".to_string());
