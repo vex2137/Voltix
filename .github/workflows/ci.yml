@@ -317,26 +317,26 @@ jobs:
       - name: Build Android APK
         id: apk
         env:
-          VOLTIX_KEYSTORE_BASE64: ${{ secrets.VOLTIX_KEYSTORE_BASE64 }}
-          VOLTIX_KEYSTORE_PASSWORD: ${{ secrets.VOLTIX_KEYSTORE_PASSWORD }}
-          VOLTIX_KEY_ALIAS: ${{ secrets.VOLTIX_KEY_ALIAS }}
-          VOLTIX_KEY_PASSWORD: ${{ secrets.VOLTIX_KEY_PASSWORD }}
+          VOLTIX_ANDROID_KEYSTORE_BASE64: ${{ secrets.VOLTIX_ANDROID_KEYSTORE_BASE64 || secrets.VOLTIX_KEYSTORE_BASE64 }}
+          VOLTIX_ANDROID_STORE_PASSWORD: ${{ secrets.VOLTIX_ANDROID_STORE_PASSWORD || secrets.VOLTIX_KEYSTORE_PASSWORD }}
+          VOLTIX_ANDROID_KEY_ALIAS: ${{ secrets.VOLTIX_ANDROID_KEY_ALIAS || secrets.VOLTIX_KEY_ALIAS }}
+          VOLTIX_ANDROID_KEY_PASSWORD: ${{ secrets.VOLTIX_ANDROID_KEY_PASSWORD || secrets.VOLTIX_KEY_PASSWORD }}
         run: |
           VERSION="$(awk -F '"' '/^version = / { print $2; exit }' Cargo.toml)"
           VERSION_CODE="$(awk -F '=' '/versionCode[[:space:]]*=/ { gsub(/[[:space:]]/, "", $2); print $2; exit }' android/app/build.gradle.kts)"
           configured=0
-          for name in VOLTIX_KEYSTORE_BASE64 VOLTIX_KEYSTORE_PASSWORD VOLTIX_KEY_ALIAS VOLTIX_KEY_PASSWORD; do
+          for name in VOLTIX_ANDROID_KEYSTORE_BASE64 VOLTIX_ANDROID_STORE_PASSWORD VOLTIX_ANDROID_KEY_ALIAS VOLTIX_ANDROID_KEY_PASSWORD; do
             if [ -n "${!name}" ]; then configured=$((configured + 1)); fi
           done
           if [ "$configured" -ne 0 ] && [ "$configured" -ne 4 ]; then
             echo "Incomplete release signing configuration; refusing a debug fallback."
             exit 1
           fi
-          if [ -n "$VOLTIX_KEYSTORE_BASE64" ] && [ -n "$VOLTIX_KEYSTORE_PASSWORD" ] && [ -n "$VOLTIX_KEY_ALIAS" ] && [ -n "$VOLTIX_KEY_PASSWORD" ]; then
-            export VOLTIX_KEYSTORE_PATH="$RUNNER_TEMP/voltix-release.keystore"
-            trap 'rm -f "$VOLTIX_KEYSTORE_PATH"' EXIT
-            printf '%s' "$VOLTIX_KEYSTORE_BASE64" | base64 -d > "$VOLTIX_KEYSTORE_PATH"
-            chmod 600 "$VOLTIX_KEYSTORE_PATH"
+          if [ "$configured" -eq 4 ]; then
+            export VOLTIX_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/voltix-release.keystore"
+            trap 'rm -f "$VOLTIX_ANDROID_KEYSTORE_PATH"' EXIT
+            printf '%s' "$VOLTIX_ANDROID_KEYSTORE_BASE64" | tr -d '\r\n' | base64 -d > "$VOLTIX_ANDROID_KEYSTORE_PATH"
+            chmod 600 "$VOLTIX_ANDROID_KEYSTORE_PATH"
             gradle -p android assembleRelease --no-daemon
             apk_name="Voltix-${VERSION}-arm64.apk"
             cp android/app/build/outputs/apk/release/app-release.apk "$apk_name"

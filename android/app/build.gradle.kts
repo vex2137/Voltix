@@ -19,10 +19,14 @@ android {
         }
     }
 
-    val ksPath = System.getenv("VOLTIX_KEYSTORE_PATH")
-    val ksPass = System.getenv("VOLTIX_KEYSTORE_PASSWORD")
-    val ksAlias = System.getenv("VOLTIX_KEY_ALIAS")
-    val keyPass = System.getenv("VOLTIX_KEY_PASSWORD")
+    val ksPath = System.getenv("VOLTIX_ANDROID_KEYSTORE_PATH")
+        ?: System.getenv("VOLTIX_KEYSTORE_PATH")
+    val ksPass = System.getenv("VOLTIX_ANDROID_STORE_PASSWORD")
+        ?: System.getenv("VOLTIX_KEYSTORE_PASSWORD")
+    val ksAlias = System.getenv("VOLTIX_ANDROID_KEY_ALIAS")
+        ?: System.getenv("VOLTIX_KEY_ALIAS")
+    val keyPass = System.getenv("VOLTIX_ANDROID_KEY_PASSWORD")
+        ?: System.getenv("VOLTIX_KEY_PASSWORD")
     val hasReleaseSigning = !ksPath.isNullOrBlank() &&
         !ksPass.isNullOrBlank() &&
         !ksAlias.isNullOrBlank() &&
@@ -32,7 +36,7 @@ android {
     gradle.taskGraph.whenReady {
         if (allTasks.any { it.name.contains("release", ignoreCase = true) }) {
             require(hasReleaseSigning) {
-                "Release APKs require the existing Voltix signing key: set all VOLTIX_KEYSTORE_* and VOLTIX_KEY_* variables."
+                "Release APKs require a persistent signing key: set VOLTIX_ANDROID_KEYSTORE_PATH, VOLTIX_ANDROID_STORE_PASSWORD, VOLTIX_ANDROID_KEY_ALIAS, and VOLTIX_ANDROID_KEY_PASSWORD."
             }
         }
     }

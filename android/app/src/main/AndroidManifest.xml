@@ -11,7 +11,7 @@
         android:allowBackup="false"
         android:hasCode="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="Voltix"
+        android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true">
 
@@ -19,7 +19,7 @@
             android:name="com.voltix.monitor.VoltixActivity"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|screenLayout|uiMode|density"
             android:exported="true"
-            android:label="Voltix"
+            android:label="@string/app_name"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
 
             <meta-data

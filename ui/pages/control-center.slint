@@ -52,8 +52,8 @@ export component ControlCenter inherits Rectangle {
                     for column in root.columns : SummaryCard {
                         private property <int> metric: root.android-platform
                             ? (Theme.interface-mode == 2
-                                ? [2, 0, 3, 1][row * root.columns + column]
-                                : [0, 2, 1, 3, 4, 5][row * root.columns + column])
+                                ? [1, 0, 3, 2][row * root.columns + column]
+                                : [0, 1, 2, 3, 4, 5][row * root.columns + column])
                             : (Theme.interface-mode == 2
                                 ? [1, 0, 3, 2][row * root.columns + column]
                                 : row * root.columns + column);
