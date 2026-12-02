@@ -1,7 +1,7 @@
 #[test]
 fn cargo_version_is_authoritative_and_metadata_is_consistent() {
     let version = env!("CARGO_PKG_VERSION");
-    assert_eq!(version, "1.0.0-rc.3");
+    assert_eq!(version, "1.0.0");
     let desktop = include_str!("../packaging/linux/voltix.desktop");
     assert!(desktop
         .lines()

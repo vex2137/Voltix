@@ -534,6 +534,17 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
+          body: |
+            ## Voltix ${{ github.ref_name }}
+
+            ### Highlights
+            - **Linux Desktop (AppImage & Flatpak):** Real-time `/proc`, `/sys`, `hwmon`, and `statvfs` telemetry, multi-vendor GPU monitoring (NVIDIA NVML + AMD/Intel DRM), process management, Disk & RAM benchmarks, and MangoHud Studio.
+            - **Privilege-Separated GPU Tuning (`voltixd`):** Unix socket IPC (`/run/voltixd.sock`) with `SO_PEERCRED` auth for power limits, core/memory clock offsets, AMD voltage offset, NVIDIA locked max clock cap, and custom fan curves.
+            - **Windows (`x86_64-pc-windows-msvc`):** Native Win32 system/CPU/RAM/disk/network/battery/process telemetry and NVML/display-adapter GPU monitoring (`Voltix-*-windows-x86_64.zip`).
+            - **Android (`arm64-v8a`):** Native Slint mobile UI with `Memory` in the bottom navigation bar, `GPU` under `More -> Hardware`, `Voltix` app branding, and persistent release keystore signing support.
+
+            ### Verification
+            Verify downloads against `SHA256SUMS.txt`.
           files: |
             release-assets/*.AppImage
             release-assets/*.flatpak

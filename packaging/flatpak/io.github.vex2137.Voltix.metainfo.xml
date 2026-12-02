@@ -26,20 +26,17 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
-    <release version="1.0.0-rc.3" date="2026-12-02">
+    <release version="1.0.0" date="2026-12-02">
       <description>
         <p>
-          Release Candidate 3 with Android navigation updates (RAM in bottom bar, GPU under More -> Hardware),
-          Freedesktop 25.08 Flatpak packaging, Windows MSVC builds, and persistent Android release signing support.
+          Voltix 1.0.0 stable release:
         </p>
-      </description>
-    </release>
-    <release version="1.0.0-rc.1" date="2026-12-01">
-      <description>
-        <p>
-          Release Candidate 1 with cross-platform Linux, Windows, Android, and Flatpak support,
-          multi-vendor GPU telemetry, Disk &amp; RAM benchmarks, and privilege-separated GPU tuning.
-        </p>
+        <ul>
+          <li>Cross-platform telemetry for Linux (x86_64 AppImage &amp; Flatpak), Windows (x86_64 MSVC), and Android (ARM64-v8a).</li>
+          <li>Multi-vendor GPU monitoring (NVIDIA NVML, Linux DRM/hwmon, Windows NVML/display adapter fallback).</li>
+          <li>Privilege-separated Linux GPU tuning daemon (voltixd) with power limit, core/memory clock offsets, AMD voltage offset, NVIDIA max core cap, and custom fan curves.</li>
+          <li>Disk &amp; RAM benchmark suite, MangoHud Studio, real-time process management, and updated Android navigation (RAM in bottom bar, GPU under More -&gt; Hardware).</li>
+        </ul>
       </description>
     </release>
   </releases>
