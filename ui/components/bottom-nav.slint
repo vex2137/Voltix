@@ -30,11 +30,11 @@ export component BottomNav inherits Rectangle {
             vertical-stretch: 0;
             padding-left: root.left-inset + 4px; padding-right: root.right-inset + 4px;
             padding-top: 4px; padding-bottom: 4px; spacing: 3px;
-            for destination[index] in [0,1,2,8,12] : Destination {
+            for destination[index] in [0,1,3,8,12] : Destination {
                 horizontal-stretch: 1; min-width: 0px; min-height: 56px;
-                label: [I18n.nav-short-dashboard,"CPU","GPU",I18n.cc-battery-short,I18n.cc-more][index];
-                icon: [@image-url("../../assets/icons/mobile/dashboard.svg"),@image-url("../../assets/icons/mobile/cpu.svg"),@image-url("../../assets/icons/mobile/gpu.svg"),@image-url("../../assets/icons/mobile/battery.svg"),@image-url("../../assets/icons/mobile/more.svg")][index];
-                primary: root.current-page == destination || (destination == 12 && root.current-page != 0 && root.current-page != 1 && root.current-page != 2 && root.current-page != 8);
+                label: [I18n.nav-short-dashboard,"CPU",I18n.cc-memory,I18n.cc-battery-short,I18n.cc-more][index];
+                icon: [@image-url("../../assets/icons/mobile/dashboard.svg"),@image-url("../../assets/icons/mobile/cpu.svg"),@image-url("../../assets/icons/mobile/memory.svg"),@image-url("../../assets/icons/mobile/battery.svg"),@image-url("../../assets/icons/mobile/more.svg")][index];
+                primary: root.current-page == destination || (destination == 12 && root.current-page != 0 && root.current-page != 1 && root.current-page != 3 && root.current-page != 8);
                 clicked => { root.current-page = destination; }
             }
         }

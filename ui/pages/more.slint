@@ -14,9 +14,9 @@ export component MorePage inherits Rectangle {
             SectionTitle { text: I18n.cc-more; font-size: 24px; }
             Text { text: I18n.mobile-hardware; color: Theme.text-muted; font-size: 12px; }
             Card { VerticalLayout { padding: 4px; spacing: 0px;
-            for destination[index] in [3,4,7,5,9] : NavigationRow {
-                title: [I18n.cc-memory,I18n.cc-storage,I18n.cc-network,I18n.cc-system,I18n.cc-sensors][index];
-                icon: [@image-url("../../assets/icons/mobile/memory.svg"),@image-url("../../assets/icons/mobile/disk.svg"),@image-url("../../assets/icons/mobile/network.svg"),@image-url("../../assets/icons/mobile/system.svg"),@image-url("../../assets/icons/mobile/sensor.svg")][index];
+            for destination[index] in [2,4,7,5,9] : NavigationRow {
+                title: [I18n.nav-gpu,I18n.cc-storage,I18n.cc-network,I18n.cc-system,I18n.cc-sensors][index];
+                icon: [@image-url("../../assets/icons/mobile/gpu.svg"),@image-url("../../assets/icons/mobile/disk.svg"),@image-url("../../assets/icons/mobile/network.svg"),@image-url("../../assets/icons/mobile/system.svg"),@image-url("../../assets/icons/mobile/sensor.svg")][index];
                 clicked => { root.navigate(destination); }
             }
             } }

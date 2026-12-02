@@ -150,7 +150,7 @@ fn android_root_renders_and_routes_real_mobile_components() {
         voltix::build_info::SOURCE_COMMIT
     );
     // All five real bottom destinations must respond to pointer events.
-    for (index, page) in [0, 1, 2, 8, 12].into_iter().enumerate() {
+    for (index, page) in [0, 1, 3, 8, 12].into_iter().enumerate() {
         let pixels = render(&adapter, &format!("tab-{page}"), 390, 844);
         // Each 24px icon must contain accent/foreground pixels above its label.
         let center = 39 + index * 78;
@@ -201,7 +201,7 @@ fn android_root_renders_and_routes_real_mobile_components() {
         );
     }
     for (page, y) in [
-        (3, 179.),
+        (2, 179.),
         (4, 243.),
         (7, 307.),
         (5, 371.),

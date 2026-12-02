@@ -9,4 +9,4 @@ Categories=System;Monitor;Utility;
 Keywords=cpu;gpu;ram;memory;disk;sensors;monitor;telemetry;
 Terminal=false
 StartupWMClass=voltix
-X-AppImage-Version=1.0.0-rc.1
+X-AppImage-Version=1.0.0-rc.3

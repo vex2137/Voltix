@@ -1,6 +1,6 @@
 # Voltix
 
-**Version:** `1.0.0-rc.1`
+**Version:** `1.0.0-rc.3`
 **License:** MIT  
 **Repository:** `vex2137/Voltix`
 

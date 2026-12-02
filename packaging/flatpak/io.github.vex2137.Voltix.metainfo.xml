@@ -26,6 +26,14 @@
   </categories>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.0-rc.3" date="2026-12-02">
+      <description>
+        <p>
+          Release Candidate 3 with Android navigation updates (RAM in bottom bar, GPU under More -> Hardware),
+          Freedesktop 25.08 Flatpak packaging, Windows MSVC builds, and persistent Android release signing support.
+        </p>
+      </description>
+    </release>
     <release version="1.0.0-rc.1" date="2026-12-01">
       <description>
         <p>
